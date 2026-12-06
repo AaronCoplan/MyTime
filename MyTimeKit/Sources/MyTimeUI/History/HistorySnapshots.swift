@@ -60,7 +60,11 @@ extension SnapshotCatalog {
                 await context.model.reload()
                 state.filter = HistoryFilter(typeID: context.model.displayTypes.first { $0.name == "Coding @ Work" }?.id)
             },
-            screen("history-narrow", size: CGSize(width: 820, height: 600)),
+            screen("history-narrow", size: CGSize(width: 820, height: 600)) { context, state in
+                let today = context.model.calendar.dateInterval(of: .day, for: context.model.now())!
+                let finished = try await context.store.entries(overlapping: today).filter { !$0.isRunning }
+                if let last = finished.last { state.editor = .editing(last, now: context.model.now()) }
+            },
         ]
     }
 }

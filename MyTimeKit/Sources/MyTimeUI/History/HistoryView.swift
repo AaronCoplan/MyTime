@@ -21,13 +21,11 @@ public struct HistoryView: View {
                 .padding(.horizontal, HistoryStyle.pagePadding)
                 .padding(.top, 24)
                 .padding(.bottom, 20)
-            ScrollView([.vertical, .horizontal]) {
+            ScrollView(.vertical) {
                 content
                     .padding(.horizontal, HistoryStyle.pagePadding)
                     .padding(.bottom, 40)
-                    .containerRelativeFrame(.horizontal) { length, _ in max(length, HistoryStyle.minimumContentWidth) }
             }
-            .scrollBounceBehavior(.basedOnSize)
         }
         .task(id: LoadKey(week: week, filter: state.filter, revision: model.revision)) {
             await state.load(model: model, week: week)
@@ -75,6 +73,7 @@ public struct HistoryView: View {
                                    onDelete: {})
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                     .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairline))
+                    .historyScrollsSideways()
             }
         }
     }
@@ -151,15 +150,33 @@ private struct HistoryHeader: View {
     let onGoTo: (Date) -> Void
 
     var body: some View {
+        // In a narrow window the controls move under the title instead of squeezing it.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                title
+                Spacer(minLength: 12)
+                controls
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                title
+                controls
+            }
+        }
+    }
+
+    private var title: some View {
+        Text("History")
+            .font(.system(size: 26, weight: .bold))
+            .lineLimit(1)
+            .fixedSize()
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var controls: some View {
         @Bindable var state = state
         let weeks = HistoryWeek(calendar: model.calendar)
         let now = model.now()
-        HStack(spacing: 12) {
-            Text("History")
-                .font(.system(size: 26, weight: .bold))
-                .accessibilityAddTraits(.isHeader)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
+        return HStack(spacing: 12) {
             HStack(spacing: 0) {
                 Button { onGoTo(weeks.week(-1, from: week).start) } label: {
                     Image(systemName: "chevron.left").frame(width: 36, height: 34).contentShape(Rectangle())
@@ -170,7 +187,7 @@ private struct HistoryHeader: View {
                     Text(weeks.label(for: week, now: now))
                         .monospacedDigit()
                         .padding(.horizontal, 12)
-                        .frame(minWidth: 96, minHeight: 34)
+                        .frame(minWidth: 120, minHeight: 34)
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel("Week: \(weeks.label(for: week, now: now))")
@@ -206,8 +223,10 @@ private struct HistoryHeader: View {
 
             Button("Add entry", action: onAdd)
                 .buttonStyle(HistoryPrimaryButtonStyle())
+                .fixedSize()
                 .disabled(model.displayTypes.isEmpty)
         }
+        .fixedSize()
     }
 
     private var divider: some View {

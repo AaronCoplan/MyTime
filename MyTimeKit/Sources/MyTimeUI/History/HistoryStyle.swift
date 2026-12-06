@@ -8,8 +8,19 @@ enum HistoryStyle {
 
     static let pagePadding: CGFloat = 32
     static let rowPadding: CGFloat = 14
-    /// Narrower than this and the content scrolls sideways rather than squeezing the table.
-    static let minimumContentWidth: CGFloat = HistoryColumns.minimumWidth + 2 * rowPadding + 2 * pagePadding
+    /// Narrower than this and a table scrolls sideways rather than squeezing its columns.
+    static let minimumTableWidth: CGFloat = HistoryColumns.minimumWidth + 2 * rowPadding
+}
+
+extension View {
+    /// Fills the available width, but no less than `minimum`; narrower than that it scrolls sideways
+    /// on its own, so headings and totals around it stay in view.
+    func historyScrollsSideways(below minimum: CGFloat = HistoryStyle.minimumTableWidth) -> some View {
+        ScrollView(.horizontal) {
+            containerRelativeFrame(.horizontal) { length, _ in max(length, minimum) }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+    }
 }
 
 /// The table's columns: Type, Start, End, Duration, Comment and the Edit button. Type and Comment

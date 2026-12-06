@@ -14,44 +14,31 @@ struct HistoryEntryEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .bottom, spacing: 12) {
-                field("Type") {
-                    Picker("Type", selection: $draft.typeID) {
-                        ForEach(choosableTypes) { type in
-                            Text(type.name).tag(type.id)
-                        }
+            // Narrow windows put the comment on its own line rather than squeezing every field.
+            ViewThatFits(in: .horizontal) {
+                // Aligning on the labels keeps them in one line although the controls differ in height.
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    typeField
+                    startField
+                    endField
+                    commentField
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        typeField
+                        startField
+                        endField
                     }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .frame(minWidth: 150)
-                    .fixedSize()
+                    commentField
                 }
-                field("Start") {
-                    DatePicker("Start", selection: Binding(get: { draft.start }, set: { draft.setStart($0) }),
-                               displayedComponents: [.date, .hourAndMinute])
-                        .labelsHidden()
-                        .datePickerStyle(.field)
-                }
-                field("End") {
-                    if draft.isRunning {
-                        Text("running")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Theme.accent)
-                            .frame(minHeight: 22)
-                            .accessibilityLabel("End: running")
-                    } else {
-                        DatePicker("End", selection: Binding(get: { draft.end }, set: { draft.setEnd($0) }),
-                                   displayedComponents: [.date, .hourAndMinute])
-                            .labelsHidden()
-                            .datePickerStyle(.field)
+                VStack(alignment: .leading, spacing: 10) {
+                    typeField
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        startField
+                        endField
                     }
+                    commentField
                 }
-                field("Comment") {
-                    TextField("Comment", text: $draft.comment, prompt: Text("Add a comment"))
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit { if canSave { onSave() } }
-                }
-                .frame(maxWidth: .infinity)
             }
 
             HStack(spacing: 10) {
@@ -83,6 +70,57 @@ struct HistoryEntryEditor: View {
             Button("Delete entry", role: .destructive, action: onDelete)
             Button("Cancel", role: .cancel) {}
         }
+    }
+
+    private var typeField: some View {
+        field("Type") {
+            Picker("Type", selection: $draft.typeID) {
+                ForEach(choosableTypes) { type in
+                    Text(type.name).tag(type.id)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .frame(minWidth: 150)
+            .fixedSize()
+        }
+    }
+
+    private var startField: some View {
+        field("Start") {
+            DatePicker("Start", selection: Binding(get: { draft.start }, set: { draft.setStart($0) }),
+                       displayedComponents: [.date, .hourAndMinute])
+                .labelsHidden()
+                .datePickerStyle(.field)
+                .fixedSize()
+        }
+    }
+
+    private var endField: some View {
+        field("End") {
+            if draft.isRunning {
+                Text("running")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.accent)
+                    .frame(minHeight: 22)
+                    .accessibilityLabel("End: running")
+            } else {
+                DatePicker("End", selection: Binding(get: { draft.end }, set: { draft.setEnd($0) }),
+                           displayedComponents: [.date, .hourAndMinute])
+                    .labelsHidden()
+                    .datePickerStyle(.field)
+                    .fixedSize()
+            }
+        }
+    }
+
+    private var commentField: some View {
+        field("Comment") {
+            TextField("Comment", text: $draft.comment, prompt: Text("Add a comment"))
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { if canSave { onSave() } }
+        }
+        .frame(minWidth: 180, maxWidth: .infinity)
     }
 
     private var canSave: Bool { draft.canSave(now: model.now()) && !isSaving }

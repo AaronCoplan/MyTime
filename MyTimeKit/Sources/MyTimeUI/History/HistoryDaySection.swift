@@ -85,6 +85,7 @@ struct HistoryDaySection: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairline))
+        .historyScrollsSideways()
     }
 
     @ViewBuilder private var editor: some View {
@@ -94,6 +95,9 @@ struct HistoryDaySection: View {
                                onSave: { onSave(draft.wrappedValue) },
                                onCancel: { state.editor = nil },
                                onDelete: { onDelete(draft.wrappedValue) })
+                // As wide as the visible part of a table that scrolls sideways, so Save stays in view.
+                .containerRelativeFrame(.horizontal, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
