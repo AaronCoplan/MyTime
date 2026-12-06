@@ -79,7 +79,9 @@ extension Store {
     /// Never starts or restarts a timer. A row with no end (an entry that was running when the
     /// file was written) leaves the stored end of an existing entry exactly as it is; for a new
     /// entry it ends at start plus the row's `durationSeconds`. A row that ends an entry still
-    /// running here is applied as `updateEntry` would apply it.
+    /// running here is applied as `updateEntry` would apply it, except that the linked-timer rule
+    /// is checked once after the last row: a parent is restarted only for a child the file leaves
+    /// running.
     public func applyCSVImport(_ rows: [CSVEntryRow]) throws -> CSVImportOutcome {
         try write { try applyCSVRows(rows) }
     }
@@ -202,14 +204,17 @@ extension Store {
                                     .text(row.comment), .bool(row.approximate)])
                     outcome.newEntries += 1
                 }
-                // After each row, so a refusal names the row that caused it.
-                try enforceTimerRules()
             } catch let error as StoreError {
                 throw StoreError.csvRow(line: row.line, error)
             } catch let error as SQLiteError {
                 throw StoreError.csvRow(line: row.line, .database(error))
             }
         }
+        // The file describes a final state, so the linked-timer rule is judged once, after every
+        // row: a parent ended before a running child's start is restarted only if no later row
+        // ends that child. A row cannot make an archived type run (`applyUpdate` refuses it and
+        // new entries never run), so this can only restart parents.
+        try enforceTimerRules()
         return outcome
     }
 
