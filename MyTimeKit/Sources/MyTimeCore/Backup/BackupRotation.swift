@@ -14,6 +14,21 @@ public enum BackupRotation {
         }
     }
 
+    /// Why a run wrote and deleted nothing.
+    public enum Failure: Error, Sendable, Hashable, LocalizedError {
+        /// Something that is not a regular file (a folder, a link) has today's backup name. It is
+        /// not ours to replace, and without today's backup no older one may be deleted.
+        case nameTakenByNonFile(URL)
+
+        public var errorDescription: String? {
+            switch self {
+            case .nameTakenByNonFile(let url):
+                "Today’s backup could not be written because “\(url.lastPathComponent)” in the backups "
+                    + "folder is not a backup file. Move or rename it."
+            }
+        }
+    }
+
     /// The backup file name for the day containing `date` in `calendar`'s time zone.
     /// Always Gregorian digits, whatever calendar the user has, so names sort by date.
     public static func fileName(for date: Date, calendar: Calendar) -> String {
@@ -44,7 +59,9 @@ public enum BackupRotation {
     /// newest `keep - 1` earlier ones and deletes the older rest. Today's backup is never deleted,
     /// whatever `keep` is. Files dated after today (left by a wrong clock, a time zone change or a
     /// restored folder) are neither counted nor deleted. Only regular files whose names pass
-    /// `isBackupFileName` are ever deleted.
+    /// `isBackupFileName` are ever deleted. Only a regular file counts as today's backup; anything
+    /// else under its name (a folder, a link, even one to a file) makes the run throw
+    /// `Failure.nameTakenByNonFile` before it writes or deletes anything.
     @discardableResult
     public static func run(store: Store, directory: URL, keep: Int, now: Date, calendar: Calendar) async throws -> Outcome {
         let fileManager = FileManager.default
@@ -53,9 +70,15 @@ public enum BackupRotation {
         let todayName = fileName(for: now, calendar: calendar)
         let today = directory.appending(path: todayName, directoryHint: .notDirectory)
         var created: URL?
-        if !fileManager.fileExists(atPath: today.path(percentEncoded: false)) {
+        // Not following links: a link to a file is not a backup we wrote.
+        switch (try? fileManager.attributesOfItem(atPath: today.path(percentEncoded: false)))?[.type] as? FileAttributeType {
+        case nil:
             try await store.backup(to: today)
             created = today
+        case .typeRegular?:
+            break
+        default:
+            throw Failure.nameTakenByNonFile(today)
         }
 
         // Names sort by date, so "earlier than today" is a string comparison.

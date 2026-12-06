@@ -143,4 +143,41 @@ import Testing
                 == ["mytime-2026-12-03.sqlite", "mytime-2026-12-05.sqlite", "mytime-2026-12-06.sqlite",
                     "mytime-2026-12-07.sqlite", "mytime-2027-03-01.sqlite", "mytime-2030-01-01.sqlite"])
     }
+
+    /// A folder under today's backup name is not today's backup and not ours to replace: the run
+    /// fails, the folder and its contents stay, and no older backup is deleted.
+    @Test func aFolderNamedLikeTodaysBackupFailsTheRunAndTouchesNothing() async throws {
+        let dir = try TemporaryDirectory()
+        let folder = dir.file("mytime-2026-12-06.sqlite")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("mine".utf8).write(to: folder.appending(path: "note.txt"))
+        try Data("older".utf8).write(to: dir.file("mytime-2026-12-05.sqlite"))
+        let store = try Store(location: .inMemory)
+
+        await #expect(throws: BackupRotation.Failure.nameTakenByNonFile(folder)) {
+            try await BackupRotation.run(store: store, directory: dir.url, keep: 1, now: now, calendar: newYork)
+        }
+        #expect(try Data(contentsOf: folder.appending(path: "note.txt")) == Data("mine".utf8))
+        #expect(try Data(contentsOf: dir.file("mytime-2026-12-05.sqlite")) == Data("older".utf8))
+        #expect(Set(try FileManager.default.contentsOfDirectory(atPath: dir.url.path))
+                == ["mytime-2026-12-05.sqlite", "mytime-2026-12-06.sqlite"])
+        #expect(BackupRotation.Failure.nameTakenByNonFile(folder).errorDescription?
+                    .contains("mytime-2026-12-06.sqlite") == true)
+    }
+
+    /// A link under today's backup name fails the run too, even one that points at a backup file.
+    @Test func aLinkNamedLikeTodaysBackupFailsTheRunAndTouchesNothing() async throws {
+        let dir = try TemporaryDirectory()
+        let older = dir.file("mytime-2026-12-05.sqlite")
+        let link = dir.file("mytime-2026-12-06.sqlite")
+        try Data("older".utf8).write(to: older)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: older)
+        let store = try Store(location: .inMemory)
+
+        await #expect(throws: BackupRotation.Failure.nameTakenByNonFile(link)) {
+            try await BackupRotation.run(store: store, directory: dir.url, keep: 1, now: now, calendar: newYork)
+        }
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == older.path)
+        #expect(try Data(contentsOf: older) == Data("older".utf8))
+    }
 }
