@@ -81,6 +81,32 @@ import Testing
         #expect(try watcher.scalarInt("PRAGMA data_version") == version)
     }
 
+    /// Stands in for a ROLLBACK that failed and left SQLite's transaction open: reads must not show
+    /// its rows as saved, and a backup must neither fail on its lock nor copy them.
+    @Test func readsAndBackupsCloseATransactionLeftOpen() async throws {
+        let dir = try TemporaryDirectory()
+        let store = try Store(location: .file(dir.file("data.sqlite")))
+        let home = try await store.createType(name: "Home", parentID: nil, colorHex: nil)
+        let openStaleTransaction = {
+            try await store.withConnection { db in
+                try db.execute("BEGIN IMMEDIATE")
+                try db.run("INSERT INTO entry (id, type_id, start_at, end_at) VALUES (?, ?, 0, 10)",
+                           [.uuid(UUID()), .uuid(home.id)])
+            }
+        }
+
+        try await openStaleTransaction()
+        #expect(try await store.allEntries().isEmpty)
+        #expect(try await store.withConnection { $0.isInTransaction } == false)
+
+        try await openStaleTransaction()
+        try await store.backup(to: dir.file("copy.sqlite"))
+        #expect(try await store.withConnection { $0.isInTransaction } == false)
+        let copy = try Store(location: .file(dir.file("copy.sqlite")))
+        #expect(try await copy.allEntries().isEmpty)
+        #expect(try await copy.allTypes().map(\.id) == [home.id])
+    }
+
     @Test func reopeningAFileBackedStoreKeepsTheData() async throws {
         let dir = try TemporaryDirectory()
         let url = dir.file("data.sqlite")

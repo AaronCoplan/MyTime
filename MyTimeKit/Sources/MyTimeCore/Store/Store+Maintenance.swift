@@ -11,6 +11,7 @@ extension Store {
                                           directoryHint: .notDirectory)
         defer { try? fileManager.removeItem(at: partial) }
         do {
+            try db.closeStaleTransaction()
             let destination = try SQLiteConnection(location: .file(partial))
             try destination.execute("PRAGMA synchronous = FULL; PRAGMA fullfsync = ON;")
             try db.backup(into: destination)

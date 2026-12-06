@@ -147,17 +147,22 @@ final class SQLiteConnection {
     /// apart from a transaction SQLite still holds open after a failed ROLLBACK.
     private var inTransactionBody = false
 
+    /// A ROLLBACK that failed leaves SQLite's transaction open, and nothing in it was ever
+    /// committed. Rolls it back so that a read does not see its rows as if they were saved and a
+    /// write or backup does not trip over its lock. Does nothing inside a transaction body, whose
+    /// transaction is not stale. Run before every transaction, read and backup.
+    func closeStaleTransaction() throws {
+        guard isInTransaction, !inTransactionBody else { return }
+        try? execute("ROLLBACK")
+        if isInTransaction {
+            throw SQLiteError(code: SQLITE_MISUSE, extendedCode: SQLITE_MISUSE,
+                              message: "an earlier transaction could not be rolled back", sql: nil)
+        }
+    }
+
     private func transaction<T>(rollbackAlways: Bool, _ body: () throws -> T) throws -> (value: T, tables: Set<String>) {
         precondition(!inTransactionBody, "nested transaction")
-        if isInTransaction {
-            // A ROLLBACK failed earlier and SQLite kept the transaction. Close it now rather than
-            // refusing every later write; nothing in it was ever committed.
-            try? execute("ROLLBACK")
-            if isInTransaction {
-                throw SQLiteError(code: SQLITE_MISUSE, extendedCode: SQLITE_MISUSE,
-                                  message: "an earlier transaction could not be rolled back", sql: nil)
-            }
-        }
+        try closeStaleTransaction()
         changeTracker.discardAll()
         try execute("BEGIN IMMEDIATE")
         inTransactionBody = true

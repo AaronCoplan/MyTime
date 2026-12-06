@@ -86,6 +86,7 @@ public actor Store {
 
     func read<T>(_ body: () throws -> T) throws -> T {
         do {
+            try db.closeStaleTransaction()
             return try body()
         } catch {
             throw Self.storeError(error)
