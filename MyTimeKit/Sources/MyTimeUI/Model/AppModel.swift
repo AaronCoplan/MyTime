@@ -1,0 +1,184 @@
+import Foundation
+import MyTimeCore
+import Observation
+
+/// A failure worth telling the user about.
+public struct AppAlert: Identifiable, Equatable, Sendable {
+    public let id = UUID()
+    public var title: String
+    public var message: String
+
+    public init(title: String, message: String) {
+        self.title = title
+        self.message = message
+    }
+
+    public init(title: String = "That didn’t work", error: any Error) {
+        self.title = title
+        self.message = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+    }
+}
+
+/// The state every screen shares: types, what is running, and today's entries. It mirrors the
+/// database and reloads after every committed change, so views never write to it directly.
+@MainActor
+@Observable
+public final class AppModel {
+    public let store: Store
+    public let calendar: Calendar
+
+    /// Every type, archived ones included, in no particular order.
+    public private(set) var types: [ActivityType] = []
+    public private(set) var running: [Entry] = []
+    /// Entries that overlap `today`.
+    public private(set) var todayEntries: [Entry] = []
+    public private(set) var today: DateInterval
+    /// Goes up by one after every reload. Screens that hold their own query results use it as a
+    /// `.task(id:)` so they refetch when anything changes.
+    public private(set) var revision = 0
+    public private(set) var isLoaded = false
+    public var alert: AppAlert?
+
+    @ObservationIgnored private let clock: @MainActor () -> Date
+    @ObservationIgnored private var observation: Task<Void, Never>?
+    @ObservationIgnored private var dayChangeObserver: (any NSObjectProtocol)?
+
+    public init(store: Store, calendar: Calendar = .autoupdatingCurrent,
+                clock: @escaping @MainActor () -> Date = { Date() }) {
+        self.store = store
+        self.calendar = calendar
+        self.clock = clock
+        self.today = calendar.dateInterval(of: .day, for: clock()) ?? DateInterval(start: clock(), duration: 86_400)
+    }
+
+    public func now() -> Date { clock() }
+
+    /// Loads once and then keeps reloading for as long as the model lives.
+    public func start() {
+        guard observation == nil else { return }
+        let changes = store.changes()
+        observation = Task { [weak self] in
+            await self?.reload()
+            for await _ in changes {
+                await self?.reload()
+            }
+        }
+        dayChangeObserver = NotificationCenter.default.addObserver(
+            forName: .NSCalendarDayChanged, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in await self?.reload() }
+        }
+    }
+
+    public func reload() async {
+        do {
+            let day = calendar.dateInterval(of: .day, for: now()) ?? today
+            let types = try await store.allTypes()
+            let running = try await store.runningEntries()
+            let todayEntries = try await store.entries(overlapping: day)
+            self.types = types
+            self.running = running
+            self.todayEntries = todayEntries
+            self.today = day
+            revision &+= 1
+            isLoaded = true
+        } catch {
+            alert = AppAlert(error: error)
+        }
+    }
+
+    // MARK: Reading
+
+    /// Types shown in the panel, in the order that also assigns the number keys.
+    public var displayTypes: [ActivityType] { types.orderedForDisplay() }
+
+    public func type(_ id: UUID) -> ActivityType? { types.first { $0.id == id } }
+
+    public func runningEntry(for typeID: UUID) -> Entry? { running.first { $0.typeID == typeID } }
+
+    /// The most recently started timer. When a child and its parent started together the child
+    /// wins, because it is the more specific answer to "what am I doing".
+    public var latestRunning: (type: ActivityType, entry: Entry)? {
+        let pairs = running.compactMap { entry in type(entry.typeID).map { (type: $0, entry: entry) } }
+        return pairs.max { a, b in
+            if a.entry.start != b.entry.start { return a.entry.start < b.entry.start }
+            return a.type.parentID == nil && b.type.parentID != nil
+        }
+    }
+
+    public func todaySummary(now: Date) -> TimeSummary {
+        Totals.summary(entries: todayEntries, types: types, in: today, now: now)
+    }
+
+    // MARK: Writing
+
+    public func toggle(_ typeID: UUID, exclusive: Bool = false) {
+        let at = now()
+        perform { try await $0.toggleTimer(typeID: typeID, at: at, exclusive: exclusive) }
+    }
+
+    public func stopAll() {
+        let at = now()
+        perform { try await $0.stopAllTimers(at: at) }
+    }
+
+    /// Runs one store operation and reports a failure through `alert`. Views use this for writes
+    /// whose result they do not need.
+    public func perform(_ work: @escaping @Sendable (Store) async throws -> Void) {
+        Task { await attempt(work) }
+    }
+
+    /// Like `perform`, for callers that need the result or need to know when it finished.
+    @discardableResult
+    public func attempt<T: Sendable>(_ work: @Sendable (Store) async throws -> T) async -> T? {
+        do {
+            return try await work(store)
+        } catch {
+            alert = AppAlert(error: error)
+            return nil
+        }
+    }
+}
+
+/// Which part of the main window is showing, and anything waiting to be presented in it.
+@MainActor
+@Observable
+public final class Navigation {
+    public enum Section: String, CaseIterable, Identifiable, Sendable {
+        case history, reports, types
+        public var id: String { rawValue }
+        public var title: String {
+            switch self {
+            case .history: "History"
+            case .reports: "Reports"
+            case .types: "Types"
+            }
+        }
+    }
+
+    public struct ImportFile: Identifiable, Equatable, Sendable {
+        public let id = UUID()
+        public let url: URL
+        public init(url: URL) { self.url = url }
+    }
+
+    public var section: Section = .history
+    /// A file the user chose to import. The main window presents the import sheet for it.
+    public var importFile: ImportFile?
+
+    public init() {}
+}
+
+/// Things a view can ask the app shell to do. The shell fills these in at launch; the defaults do
+/// nothing, which is what previews and snapshots want.
+@MainActor
+@Observable
+public final class AppActions {
+    @ObservationIgnored public var openMainWindow: (Navigation.Section?) -> Void = { _ in }
+    @ObservationIgnored public var openSettings: () -> Void = {}
+    @ObservationIgnored public var closePanel: () -> Void = {}
+    @ObservationIgnored public var chooseImportFile: () -> Void = {}
+    @ObservationIgnored public var quit: () -> Void = {}
+
+    public init() {}
+}

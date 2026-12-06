@@ -1,5 +1,7 @@
 import AppKit
+import MyTimeCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Entry point for the app target.
 @MainActor
@@ -11,7 +13,7 @@ public enum MyTimeApplication {
         let delegate = AppDelegate()
         self.delegate = delegate
         app.delegate = delegate
-        // Menu bar only: no Dock icon, no main menu bar of its own.
+        // Menu bar only: no Dock icon.
         app.setActivationPolicy(.accessory)
         app.run()
     }
@@ -19,26 +21,172 @@ public enum MyTimeApplication {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var statusItem: NSStatusItem?
-    private let popover = NSPopover()
+    private var model: AppModel?
+    private var settings: AppSettings?
+    private let navigation = Navigation()
+    private let actions = AppActions()
+    private let hotKeys = HotKeyCenter()
+    private var statusItem: StatusItemController?
+    private var panel: PanelController?
+    private var windows: WindowManager?
+    private var services: BackgroundServices?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.title = "MyTime"
-        item.button?.target = self
-        item.button?.action = #selector(togglePopover)
-        statusItem = item
-
-        popover.behavior = .transient
-        popover.contentViewController = NSHostingController(rootView: Text("MyTime").padding(40))
+        NSApp.mainMenu = MainMenu.make()
+        do {
+            let environment = try AppEnvironment.live()
+            let store = try Store(location: .file(environment.databaseURL))
+            let model = AppModel(store: store)
+            let settings = AppSettings(defaults: environment.defaults)
+            self.model = model
+            self.settings = settings
+            assemble(model: model, settings: settings, environment: environment)
+            model.start()
+            if environment.defaults.bool(forKey: "MyTimeSeedSampleData") {
+                Task { try? await SampleData.seedIfEmpty(store, calendar: model.calendar, now: model.now()) }
+            }
+            handleLaunchArguments()
+        } catch {
+            // Without its database the app can do nothing useful, so say why and leave.
+            let alert = NSAlert()
+            alert.messageText = "MyTime can’t open its database"
+            alert.informativeText = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+            alert.runModal()
+            NSApp.terminate(nil)
+        }
     }
 
-    @objc private func togglePopover() {
-        guard let button = statusItem?.button else { return }
-        if popover.isShown {
-            popover.performClose(nil)
-        } else {
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+    private func assemble(model: AppModel, settings: AppSettings, environment: AppEnvironment) {
+        let statusItem = StatusItemController(model: model, settings: settings)
+        let panel = PanelController(
+            model: model,
+            content: PanelView().appEnvironment(model: model, settings: settings, navigation: navigation, actions: actions),
+            anchor: { [weak statusItem] in statusItem?.button })
+        let navigation = navigation
+        let actions = actions
+        let windows = WindowManager(
+            main: { AnyView(MainWindowView().appEnvironment(model: model, settings: settings, navigation: navigation, actions: actions)) },
+            settings: { AnyView(SettingsView().appEnvironment(model: model, settings: settings, navigation: navigation, actions: actions)) })
+
+        statusItem.onClick = { [weak panel] in panel?.toggle() }
+        statusItem.makeMenu = { [weak self] in self?.contextMenu() }
+
+        actions.openMainWindow = { [weak panel, weak windows] section in
+            panel?.close()
+            if let section { navigation.section = section }
+            windows?.showMain()
         }
+        actions.openSettings = { [weak panel, weak windows] in
+            panel?.close()
+            windows?.showSettings()
+        }
+        actions.closePanel = { [weak panel] in panel?.close() }
+        actions.quit = { NSApp.terminate(nil) }
+        actions.chooseImportFile = { [weak self] in self?.chooseImportFile() }
+
+        self.statusItem = statusItem
+        self.panel = panel
+        self.windows = windows
+        services = BackgroundServices(model: model, settings: settings, environment: environment)
+        services?.start()
+        trackHotKeys(settings: settings)
+    }
+
+    /// Registers the global shortcuts now and again whenever the user changes one.
+    private func trackHotKeys(settings: AppSettings) {
+        withObservationTracking {
+            hotKeys.set(.panel, hotKey: settings.panelHotKey) { [weak self] in self?.panel?.toggle() }
+            hotKeys.set(.stopAll, hotKey: settings.stopAllHotKey) { [weak self] in self?.model?.stopAll() }
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.trackHotKeys(settings: settings) }
+        }
+    }
+
+    private func contextMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Open MyTime", action: #selector(openMain), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit MyTime", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        return menu
+    }
+
+    @objc private func openMain() { actions.openMainWindow(nil) }
+    @objc func openSettings() { actions.openSettings() }
+
+    private func chooseImportFile() {
+        actions.openMainWindow(nil)
+        let open = NSOpenPanel()
+        open.allowedContentTypes = [.commaSeparatedText, .plainText]
+        open.allowsMultipleSelection = false
+        open.canChooseDirectories = false
+        open.message = "Choose a MyTime CSV file or an aTimeLogger export"
+        open.prompt = "Open"
+        guard open.runModal() == .OK, let url = open.url else { return }
+        navigation.importFile = Navigation.ImportFile(url: url)
+    }
+
+    /// `-MyTimeOpen panel|history|reports|types|settings` opens that surface at launch, for development.
+    private func handleLaunchArguments() {
+        guard let target = UserDefaults.standard.string(forKey: "MyTimeOpen") else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self else { return }
+            switch target {
+            case "panel": panel?.show()
+            case "settings": actions.openSettings()
+            default: actions.openMainWindow(Navigation.Section(rawValue: target))
+            }
+        }
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { actions.openMainWindow(nil) }
+        return true
+    }
+}
+
+/// An accessory app shows no menu bar of its own, but key equivalents such as ⌘C, ⌘V, ⌘W and ⌘Q
+/// are still routed through the main menu, so it has to exist.
+@MainActor
+enum MainMenu {
+    static func make() -> NSMenu {
+        let main = NSMenu()
+
+        let app = NSMenu()
+        app.addItem(withTitle: "Settings…", action: #selector(AppDelegate.openSettings), keyEquivalent: ",")
+        app.addItem(.separator())
+        app.addItem(withTitle: "Quit MyTime", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        main.addItem(submenu: app, title: "MyTime")
+
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        main.addItem(submenu: edit, title: "Edit")
+
+        let window = NSMenu(title: "Window")
+        window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        main.addItem(submenu: window, title: "Window")
+        return main
+    }
+}
+
+private extension NSMenu {
+    func addItem(submenu: NSMenu, title: String) {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.submenu = submenu
+        addItem(item)
+    }
+}
+
+public extension View {
+    /// Everything a MyTime screen reads from the environment.
+    func appEnvironment(model: AppModel, settings: AppSettings, navigation: Navigation, actions: AppActions) -> some View {
+        environment(model).environment(settings).environment(navigation).environment(actions)
     }
 }

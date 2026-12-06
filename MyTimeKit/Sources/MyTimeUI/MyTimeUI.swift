@@ -1,4 +1,5 @@
 import MyTimeCore
+import SwiftUI
 
-/// The app's user interface and AppKit shell. The Xcode app target only calls into this module.
+/// The app module. The Xcode target only calls `MyTimeApplication.run()`.
 public enum MyTimeUI {}
