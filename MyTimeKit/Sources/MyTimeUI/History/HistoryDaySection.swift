@@ -18,7 +18,10 @@ struct HistoryDaySection: View {
         let isLive = entries.contains { $0.isRunning && $0.start < day.interval.end }
             && model.now() >= day.interval.start
         VStack(alignment: .leading, spacing: 10) {
-            HistoryTicking(isLive: isLive, now: model.now) { now in
+            // The day's totals and bars show minutes, and rebuilding them is the costly part of
+            // this screen, so they follow the clock every ten seconds; each running row below
+            // has its own once-a-second clock.
+            HistoryTicking(isLive: isLive, interval: 10, now: model.now) { now in
                 let timeline = HistoryGrouping.timeline(for: day.interval, entries: entries, types: model.types,
                                                         filter: filter, calendar: model.calendar, now: now)
                 VStack(alignment: .leading, spacing: 10) {

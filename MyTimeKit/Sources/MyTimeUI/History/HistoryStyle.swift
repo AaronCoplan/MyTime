@@ -118,17 +118,28 @@ struct HistoryTextButtonStyle: ButtonStyle {
     }
 }
 
-/// Redraws every second while `isLive`, so running durations tick; otherwise draws once.
+/// Redraws on a timer while `isLive` and the window is on screen, so running durations tick;
+/// otherwise draws once. A closed or covered window keeps its views, and without the on-screen
+/// check they went on redrawing every second all day.
 struct HistoryTicking<Content: View>: View {
     let isLive: Bool
+    /// Seconds between redraws: 1 for a clock that shows seconds, more where only minutes show.
+    var interval: TimeInterval = 1
     let now: () -> Date
     @ViewBuilder let content: (Date) -> Content
+    @Environment(\.isOnScreen) private var isOnScreen
 
     var body: some View {
         if isLive {
-            TimelineView(.periodic(from: .now, by: 1)) { _ in content(now()) }
+            TimelineView(schedule) { _ in content(now()) }
         } else {
             content(now())
         }
+    }
+
+    private var schedule: EverySecond {
+        var schedule = EverySecond(isActive: isOnScreen)
+        schedule.interval = interval
+        return schedule
     }
 }
