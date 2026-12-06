@@ -51,26 +51,12 @@ public struct SnapshotScreen {
     }
 }
 
-/// Every screenshot the tool produces. Add an entry here for each new screen or state.
+/// Every screenshot the tool produces. Each area keeps its own list beside its views
+/// (`Panel/PanelSnapshots.swift` and so on), so adding a state touches only that area.
 @MainActor
 public enum SnapshotCatalog {
     public static var screens: [SnapshotScreen] {
-        [
-            SnapshotScreen("panel-running") { $0.wrap(PanelView()) },
-            SnapshotScreen("panel-idle", prepare: { context in
-                try await context.store.stopAllTimers(at: context.model.now())
-            }) { $0.wrap(PanelView()) },
-            SnapshotScreen("history", size: CGSize(width: 1280, height: 800), prepare: { $0.navigation.section = .history }) {
-                $0.wrap(MainWindowView())
-            },
-            SnapshotScreen("reports", size: CGSize(width: 1280, height: 900), prepare: { $0.navigation.section = .reports }) {
-                $0.wrap(MainWindowView())
-            },
-            SnapshotScreen("types", size: CGSize(width: 1280, height: 700), prepare: { $0.navigation.section = .types }) {
-                $0.wrap(MainWindowView())
-            },
-            SnapshotScreen("settings") { $0.wrap(SettingsView()) },
-        ]
+        panel + history + reports + types + settings + importing
     }
 }
 

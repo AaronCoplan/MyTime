@@ -165,6 +165,11 @@ public final class Navigation {
     public var section: Section = .history
     /// A file the user chose to import. The main window presents the import sheet for it.
     public var importFile: ImportFile?
+    /// A day inside the week History shows; nil means the current week. History reads and writes
+    /// this, and anything else may set it to send the user to a particular week.
+    public var historyDate: Date?
+    /// The type selected on the Types screen.
+    public var selectedTypeID: UUID?
 
     public init() {}
 }
