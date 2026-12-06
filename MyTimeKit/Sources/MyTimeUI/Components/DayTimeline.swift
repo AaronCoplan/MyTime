@@ -78,18 +78,23 @@ public struct DayTimeline: View {
     private var axis: some View {
         GeometryReader { proxy in
             let marks = Self.axisMarks(for: content.window, calendar: calendar)
+            let xs = marks.map { Self.position(of: $0.date, in: content.window) * proxy.size.width }
+            let font = NSFont.systemFont(ofSize: 10)
+            let widths = marks.map { NSAttributedString(string: $0.label, attributes: [.font: font]).size().width }
+            let shown = Set(Self.uncrowdedAxisLabels(xs: xs, widths: widths, barWidth: proxy.size.width))
             ZStack(alignment: .topLeading) {
+                // Pins the stack's leading edge to the bar's; labels are placed by their guides alone,
+                // because guides that differ per label would otherwise shift the whole stack.
+                Color.clear.frame(width: proxy.size.width, height: 0)
                 ForEach(Array(marks.enumerated()), id: \.offset) { index, mark in
-                    let x = Self.position(of: mark.date, in: content.window) * proxy.size.width
                     Text(mark.label)
+                        .opacity(shown.contains(index) ? 1 : 0)
                         .font(.system(size: 10))
                         .foregroundStyle(Theme.secondaryText)
                         .fixedSize()
-                        // First and last labels hug the ends; the rest are centered on their hour.
                         .alignmentGuide(.leading) { size in
-                            index == 0 ? 0 : (index == marks.count - 1 ? size.width : size.width / 2)
+                            -Self.axisLabelMinX(x: xs[index], width: size.width, barWidth: proxy.size.width)
                         }
-                        .offset(x: x)
                 }
             }
         }
@@ -153,6 +158,31 @@ public struct DayTimeline: View {
             let named = index == 0 || index == dates.count - 1 || hour == 12
             return (date, named ? "\(twelve) \(suffix)" : "\(twelve)")
         }
+    }
+
+    /// Where an axis label starts: centered on its hour, but slid inward so it never leaves the bar.
+    /// That makes labels at the ends hug them, and a last hour short of the end stay centered on it.
+    nonisolated static func axisLabelMinX(x: CGFloat, width: CGFloat, barWidth: CGFloat) -> CGFloat {
+        max(0, min(x - width / 2, barWidth - width))
+    }
+
+    /// Indices of the axis labels to draw when the bar is narrow (the menu bar panel): the first and
+    /// last always, and each one between only if it keeps `gap` points clear of the labels kept
+    /// beside it. `xs` are the hours' positions and `widths` the labels' widths, in points.
+    nonisolated static func uncrowdedAxisLabels(xs: [CGFloat], widths: [CGFloat], barWidth: CGFloat,
+                                                gap: CGFloat = 6) -> [Int] {
+        guard xs.count > 2, widths.count == xs.count else { return Array(xs.indices) }
+        let last = xs.count - 1
+        func span(_ index: Int) -> (minX: CGFloat, maxX: CGFloat) {
+            let minX = axisLabelMinX(x: xs[index], width: widths[index], barWidth: barWidth)
+            return (minX, minX + widths[index])
+        }
+        var kept = [0]
+        for index in 1..<last
+        where span(index).minX >= span(kept[kept.count - 1]).maxX + gap && span(index).maxX + gap <= span(last).minX {
+            kept.append(index)
+        }
+        return kept + [last]
     }
 }
 
