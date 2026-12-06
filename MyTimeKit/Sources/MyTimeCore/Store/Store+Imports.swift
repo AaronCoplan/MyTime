@@ -81,7 +81,8 @@ extension Store {
     /// entry it ends at start plus the row's `durationSeconds`. A row that ends an entry still
     /// running here is applied as `updateEntry` would apply it, except that the linked-timer rule
     /// is checked once after the last row: a parent is restarted only for a child the file leaves
-    /// running.
+    /// running. A row with no end that names another type than an entry still running here is
+    /// refused with `cannotMoveRunningEntry`.
     public func applyCSVImport(_ rows: [CSVEntryRow]) throws -> CSVImportOutcome {
         try write { try applyCSVRows(rows) }
     }
@@ -190,6 +191,11 @@ extension Store {
                        existing.comment == row.comment, existing.approximate == row.approximate {
                         outcome.unchangedEntries += 1
                         continue
+                    }
+                    // A row with no end leaves a timer still running here running; moving it to
+                    // another type would start or stop timers the file says nothing about.
+                    if existing.isRunning, end == nil, existing.typeID != type.id {
+                        throw StoreError.cannotMoveRunningEntry(existing.id)
                     }
                     var updated = existing
                     updated.typeID = type.id

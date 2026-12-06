@@ -35,6 +35,8 @@ extension AppAlert {
             "That import no longer exists."
         case .missingDuration:
             "A row for a running entry needs a duration."
+        case .cannotMoveRunningEntry:
+            "This entry’s timer is still running under another type. Stop the timer, then import again."
         case .csvRow(let line, let inner):
             "Line \(line): \(message(for: inner))"
         case .databaseTooNew:
