@@ -16,6 +16,9 @@ extension SnapshotCatalog {
     /// No types at all, as on first launch.
     private static func removeEverything(_ context: SnapshotContext) async throws {
         let store = context.store
+        // Stop first: deleting a running parent's entry while its child still runs starts the
+        // parent again, and then its type could not be deleted.
+        try await store.stopAllTimers(at: context.model.now())
         for entry in try await store.allEntries() {
             try await store.deleteEntry(id: entry.id)
         }
