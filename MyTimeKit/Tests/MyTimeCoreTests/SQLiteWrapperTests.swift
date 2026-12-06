@@ -117,6 +117,14 @@ private struct Boom: Error {}
         #expect(db.changeTracker.pending.isEmpty)
     }
 
+    @Test func sixtyFourBitIntegersRoundTrip() throws {
+        let db = try SQLiteConnection(location: .inMemory)
+        try db.execute("CREATE TABLE t (v INTEGER)")
+        for value in [Int64.max, Int64.min, Int64(Int32.max) + 1, -1] { try db.run("INSERT INTO t VALUES (?)", [.integer(value)]) }
+        #expect(try db.query("SELECT v FROM t ORDER BY rowid") { $0.int64(0) }
+                == [Int64.max, Int64.min, Int64(Int32.max) + 1, -1])
+    }
+
     @Test func failingCommitRollsBackAndReportsNothing() throws {
         let db = try makeSchemaConnection()
         _ = db.changeTracker.takeCommitted()

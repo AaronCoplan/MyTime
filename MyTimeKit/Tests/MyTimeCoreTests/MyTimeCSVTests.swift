@@ -179,4 +179,36 @@ import Testing
         }
         #expect(Timestamp.parse("2024-02-29T00:00:00Z") != nil)
     }
+
+    @Test func randomFilesRoundTripEveryField() throws {
+        var rng = SplitMix64(seed: 3)
+        let pieces = ["a", ",", "\"", "\n", "\r", "\r\n", " ", "é", "😀", "\u{FEFF}", "\t", "\0", "\"\""]
+        let zones = ["UTC", "America/New_York", "Australia/Lord_Howe", "Asia/Kathmandu", "Pacific/Chatham", "Europe/London"]
+        let parent = ActivityType(name: "Work, \"inc\"", colorHex: "#000000")
+        let child = ActivityType(name: "Coding\nnight", parentID: parent.id, colorHex: "#000000")
+        let now = Date(timeIntervalSince1970: 2_100_000_000)
+        for _ in 0..<300 {
+            var entries: [Entry] = []
+            for _ in 0..<5 {
+                let comment = (0..<Int.random(in: 0...6, using: &rng)).map { _ in pieces.randomElement(using: &rng)! }.joined()
+                let start = Date(timeIntervalSince1970: TimeInterval(Int.random(in: 0...2_000_000_000, using: &rng)))
+                let end: Date? = Bool.random(using: &rng)
+                    ? nil : start.addingTimeInterval(TimeInterval(Int.random(in: 0...200_000, using: &rng)))
+                entries.append(Entry(typeID: Bool.random(using: &rng) ? parent.id : child.id, start: start, end: end,
+                                     comment: comment, approximate: Bool.random(using: &rng)))
+            }
+            let zone = TimeZone(identifier: zones.randomElement(using: &rng)!)!
+            let rows = try MyTimeCSV.decode(Data(MyTimeCSV.encode(entries: entries, types: [parent, child],
+                                                                  timeZone: zone, now: now).utf8))
+            let sorted = entries.sorted { ($0.start, $0.id.uuidString) < ($1.start, $1.id.uuidString) }
+            #expect(rows.count == sorted.count)
+            for (row, entry) in zip(rows, sorted) {
+                #expect(row.id == entry.id && row.start == entry.start && row.end == entry.end)
+                #expect(row.comment == entry.comment && row.approximate == entry.approximate)
+                #expect(row.typeName == (entry.typeID == parent.id ? parent.name : child.name))
+                #expect(row.parentName == (entry.typeID == parent.id ? nil : parent.name))
+                #expect(row.durationSeconds == (entry.isRunning ? Int(now.timeIntervalSince(entry.start)) : nil))
+            }
+        }
+    }
 }

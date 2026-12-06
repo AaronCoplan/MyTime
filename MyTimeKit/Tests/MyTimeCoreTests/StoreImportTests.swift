@@ -282,4 +282,34 @@ private func makeImport(sha: String = "a1b2", _ entries: [(String, Int, Int)]) -
         await #expect(throws: expected) { try await store.applyCSVImport(rows) }
         #expect(try await store.allEntries().count == 2)
     }
+
+    @Test func exportingAndImportingBackChangesNothingAndRebuildsTypesElsewhere() async throws {
+        let store = try Store(location: .inMemory)
+        let work = try await store.createType(name: "Work", parentID: nil, colorHex: nil)
+        let coding = try await store.createType(name: "Coding", parentID: work.id, colorHex: nil)
+        _ = try await store.createEntry(typeID: coding.id, start: t(0), end: t(100), comment: "a,\"b\"\r\nc")
+        try await store.startTimer(typeID: coding.id, at: t(200), exclusive: false)
+        let text = MyTimeCSV.encode(entries: try await store.allEntries(), types: try await store.allTypes(),
+                                    timeZone: TimeZone(identifier: "America/New_York")!, now: t(300))
+        let rows = try MyTimeCSV.decode(Data(text.utf8))
+        #expect(try await previewThenApply(store, rows) == CSVImportOutcome(unchangedEntries: 3))
+        try await expectTimerRules(store)
+
+        let fresh = try Store(location: .inMemory)
+        #expect(try await previewThenApply(fresh, rows).newEntries == 3)
+        let types = try await fresh.allTypes()
+        #expect(types.first { $0.name == "Coding" }?.parentID == types.first { $0.name == "Work" }?.id)
+        try await expectTimerRules(fresh)
+    }
+
+    @Test func tenThousandRowsImportQuickly() async throws {
+        let store = try Store(location: .inMemory)
+        let work = try await store.createType(name: "Work", parentID: nil, colorHex: nil)
+        try await store.startTimer(typeID: work.id, at: t(0), exclusive: false)
+        let rows = (0..<10_000).map { row($0 + 2, "Type \($0 % 40)", parent: $0 % 2 == 0 ? nil : "Work", $0 * 10, $0 * 10 + 5) }
+        let clock = ContinuousClock()
+        let start = clock.now
+        #expect(try await store.applyCSVImport(rows).newEntries == 10_000)
+        #expect(clock.now - start < .seconds(5))
+    }
 }
