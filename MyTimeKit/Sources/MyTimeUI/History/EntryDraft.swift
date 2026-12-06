@@ -86,6 +86,15 @@ struct EntryDraft: Equatable {
         case endNotAfterStart
         case startInFuture
         case endInFuture
+
+        /// What to change, shown beside the duration while Save is disabled.
+        var message: String {
+            switch self {
+            case .endNotAfterStart: "End must be after start"
+            case .startInFuture: "Start is in the future"
+            case .endInFuture: "End is in the future"
+            }
+        }
     }
 
     /// Why Save is disabled, if it is. A running entry cannot start after now. Any other entry
