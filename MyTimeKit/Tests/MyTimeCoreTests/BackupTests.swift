@@ -1,0 +1,114 @@
+import Foundation
+import Testing
+@testable import MyTimeCore
+
+@Suite struct BackupTests {
+    private func populatedStore(at url: URL) async throws -> Store {
+        let store = try Store(location: .file(url))
+        let work = try await store.createType(name: "Work", parentID: nil, colorHex: nil)
+        let coding = try await store.createType(name: "Coding", parentID: work.id, colorHex: nil)
+        _ = try await store.createEntry(typeID: coding.id, start: t(0), end: t(600), comment: "a, \"b\"\nc")
+        try await store.startTimer(typeID: coding.id, at: t(1000), exclusive: false)
+        return store
+    }
+
+    @Test func backupOpensAndHasTheSameRows() async throws {
+        let dir = try TemporaryDirectory()
+        let store = try await populatedStore(at: dir.file("live.sqlite"))
+        let target = dir.file("copy.sqlite")
+        try await store.backup(to: target)
+
+        // A single self-contained file, not a WAL database needing sidecars.
+        let mode = try SQLiteConnection(location: .file(target), readOnly: true).scalarText("PRAGMA journal_mode")
+        #expect(mode == "delete")
+
+        let copy = try Store(location: .file(target))
+        #expect(Set(try await copy.allTypes()) == Set(try await store.allTypes()))
+        #expect(try await copy.allEntries() == (try await store.allEntries()))
+        #expect(try await copy.integrityCheck())
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: dir.url.path).filter { $0.hasSuffix(".partial") }
+        #expect(leftovers.isEmpty)
+    }
+
+    @Test func backupReplacesAnExistingFile() async throws {
+        let dir = try TemporaryDirectory()
+        let target = dir.file("copy.sqlite")
+        try Data("old".utf8).write(to: target)
+        let store = try Store(location: .inMemory)
+        _ = try await store.createType(name: "Home", parentID: nil, colorHex: nil)
+        try await store.backup(to: target)
+        #expect(try await Store(location: .file(target)).allTypes().map(\.name) == ["Home"])
+    }
+}
+
+@Suite struct BackupRotationTests {
+    private var newYork: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York")!
+        return calendar
+    }
+
+    /// 2026-12-06 22:30 in New York, which is already 2026-12-07 in UTC.
+    private let now = Date(timeIntervalSince1970: 1_796_614_200)
+
+    @Test func fileNameUsesTheCalendarsDay() {
+        #expect(BackupRotation.fileName(for: now, calendar: newYork) == "mytime-2026-12-06.sqlite")
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        #expect(BackupRotation.fileName(for: now, calendar: utc) == "mytime-2026-12-07.sqlite")
+        var buddhist = Calendar(identifier: .buddhist)
+        buddhist.timeZone = newYork.timeZone
+        #expect(BackupRotation.fileName(for: now, calendar: buddhist) == "mytime-2026-12-06.sqlite")
+    }
+
+    @Test func onlyTheExactPatternCounts() {
+        #expect(BackupRotation.isBackupFileName("mytime-2026-01-31.sqlite"))
+        for name in ["mytime-2026-1-31.sqlite", "MyTime-2026-01-31.sqlite", "mytime-2026-01-31.sqlite.bak",
+                     "mytime-2026-01-31.sqlite-wal", "xmytime-2026-01-31.sqlite", "mytime-2026_01_31.sqlite",
+                     "mytime-２０２６-01-31.sqlite", "mytime-2026-01-3١.sqlite", "mytime-2026-01-31.SQLITE", ""] {
+            #expect(!BackupRotation.isBackupFileName(name), "\(name)")
+        }
+    }
+
+    @Test func keepsExactlyNAndTouchesNothingElse() async throws {
+        let dir = try TemporaryDirectory()
+        let backups = dir.url.appending(path: "Backups", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: backups, withIntermediateDirectories: true)
+        let fileManager = FileManager.default
+        for day in 1...5 {
+            try Data().write(to: backups.appending(path: "mytime-2026-11-0\(day).sqlite"))
+        }
+        let bystanders = ["mytime-2026-01-01.sqlite.bak", "notes.txt", "mytime-2026-1-01.sqlite",
+                          "MyTime-2025-01-01.sqlite", "mytime-2025-01-01.sqlite-wal"]
+        for name in bystanders { try Data("keep".utf8).write(to: backups.appending(path: name)) }
+        // A directory with a matching name is not a backup file and must survive.
+        try fileManager.createDirectory(at: backups.appending(path: "mytime-2020-01-01.sqlite"),
+                                        withIntermediateDirectories: false)
+
+        let store = try Store(location: .inMemory)
+        _ = try await store.createType(name: "Home", parentID: nil, colorHex: nil)
+        let outcome = try await BackupRotation.run(store: store, directory: backups, keep: 3, now: now, calendar: newYork)
+
+        let today = backups.appending(path: "mytime-2026-12-06.sqlite")
+        #expect(outcome.created?.lastPathComponent == today.lastPathComponent)
+        #expect(outcome.deleted.map(\.lastPathComponent)
+                == ["mytime-2026-11-01.sqlite", "mytime-2026-11-02.sqlite", "mytime-2026-11-03.sqlite"])
+        let remaining = Set(try fileManager.contentsOfDirectory(atPath: backups.path))
+        #expect(remaining == Set(bystanders + ["mytime-2020-01-01.sqlite", "mytime-2026-11-04.sqlite",
+                                               "mytime-2026-11-05.sqlite", "mytime-2026-12-06.sqlite"]))
+        #expect(try await Store(location: .file(today)).allTypes().map(\.name) == ["Home"])
+
+        // Running again the same day writes nothing and deletes nothing.
+        let again = try await BackupRotation.run(store: store, directory: backups, keep: 3, now: now, calendar: newYork)
+        #expect(again == BackupRotation.Outcome(created: nil, deleted: []))
+    }
+
+    @Test func createsTheDirectoryAndNeverDeletesTodaysBackup() async throws {
+        let dir = try TemporaryDirectory()
+        let backups = dir.url.appending(path: "nested/Backups", directoryHint: .isDirectory)
+        let store = try Store(location: .inMemory)
+        let outcome = try await BackupRotation.run(store: store, directory: backups, keep: 0, now: now, calendar: newYork)
+        #expect(outcome.deleted.isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: backups.path) == ["mytime-2026-12-06.sqlite"])
+    }
+}
