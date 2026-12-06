@@ -140,7 +140,7 @@ private let export = """
         let csv = """
             id,type,parent,start,end,duration,comment,approximate
             nope,Work,,2026-12-01T09:00:00+01:00,2026-12-01T12:00:00+01:00,3:00:00,,false
-            ,,,2026-12-03T09:00:00+01:00,,,,false
+            ,,,2026-12-03T09:00:00+01:00,,1:00:00,,false
 
             """
         let url = try write(csv, "mytime.csv")
