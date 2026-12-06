@@ -13,18 +13,23 @@ Requires macOS 27 and Xcode 27.
 
 ## Build and run
 
+For everyday use, build the Release configuration and copy the app to `/Applications`:
+
 ```
-xcodebuild -project MyTime.xcodeproj -scheme MyTime -configuration Debug \
+xcodebuild -project MyTime.xcodeproj -scheme MyTime -configuration Release \
   -derivedDataPath build/DerivedData build
-open build/DerivedData/Build/Products/Debug/MyTime.app
+cp -R build/DerivedData/Build/Products/Release/MyTime.app /Applications/
+open /Applications/MyTime.app
 ```
 
 Or open `MyTime.xcodeproj` in Xcode and run the `MyTime` scheme. The app has no Dock icon: look
 for it in the menu bar, or press ⌃⌥Space to open the panel from anywhere. Right-click the menu
-bar item for Open MyTime, Settings and Quit.
+bar item for Open MyTime, Settings and Quit. Opening the app again while it is running brings
+its window forward.
 
-The build is signed ad hoc ("Sign to Run Locally"). To keep it around, copy `MyTime.app` to
-`/Applications`.
+The build is signed ad hoc ("Sign to Run Locally"), so each rebuild is a new app as far as macOS
+is concerned. After replacing the copy in `/Applications`, turn "Open MyTime at login" off and on
+again, and choose the CSV folder again if Settings asks for it.
 
 ## Where the data is
 
