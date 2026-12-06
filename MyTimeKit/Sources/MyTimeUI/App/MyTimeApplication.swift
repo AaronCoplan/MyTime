@@ -153,15 +153,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         navigation.importFile = Navigation.ImportFile(url: url)
     }
 
-    /// `-MyTimeOpen panel|history|reports|types|settings` opens that surface at launch, for development.
+    /// Development switches: `-MyTimeOpen panel|history|reports|types|settings` opens that surface
+    /// at launch, and `-MyTimeImport <path>` opens the import sheet for a file. The sandbox only
+    /// lets the app read a path given this way if it is inside the app's own container.
     private func handleLaunchArguments() {
-        guard let target = UserDefaults.standard.string(forKey: "MyTimeOpen") else { return }
+        let target = UserDefaults.standard.string(forKey: "MyTimeOpen")
+        let importPath = UserDefaults.standard.string(forKey: "MyTimeImport")
+        guard target != nil || importPath != nil else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
             guard let self else { return }
             switch target {
             case "panel": panel?.show()
             case "settings": actions.openSettings()
-            default: actions.openMainWindow(Navigation.Section(rawValue: target))
+            case let section?: actions.openMainWindow(Navigation.Section(rawValue: section))
+            case nil: break
+            }
+            if let importPath {
+                actions.openMainWindow(nil)
+                navigation.importFile = Navigation.ImportFile(url: URL(fileURLWithPath: importPath))
             }
         }
     }
