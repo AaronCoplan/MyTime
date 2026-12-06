@@ -80,9 +80,9 @@ public struct SettingsView: View {
                     .fixedSize()
                 }
                 hotKeyRow("Open the panel from anywhere", target: .panel, hotKey: $settings.panelHotKey,
-                          other: settings.stopAllHotKey)
+                          other: settings.stopAllHotKey, refused: settings.panelHotKeyRefused)
                 hotKeyRow("Stop all timers", target: .stopAll, hotKey: $settings.stopAllHotKey,
-                          other: settings.panelHotKey)
+                          other: settings.panelHotKey, refused: settings.stopAllHotKeyRefused)
             }
             Text("With the panel open, keys 1 to 9 toggle a type and Esc closes it.")
                 .font(.system(size: 12))
@@ -91,8 +91,13 @@ public struct SettingsView: View {
     }
 
     private func hotKeyRow(_ title: String, target: HotKeyRecorder.Target, hotKey: Binding<HotKey?>,
-                           other: HotKey?) -> some View {
+                           other: HotKey?, refused: Bool) -> some View {
         SettingsRow(title) {
+            if refused, hotKey.wrappedValue != nil, recorder.target != target {
+                Text("Couldn’t register this shortcut. Another app may be using it.")
+                    .foregroundStyle(Theme.destructive)
+            }
+        } accessory: {
             HStack(spacing: 10) {
                 if recorder.target == target {
                     Text("Type a shortcut")
@@ -108,8 +113,8 @@ public struct SettingsView: View {
                             .foregroundStyle(Theme.secondaryText)
                     }
                     Button("Record…") {
-                        recorder.start(target) { recorded in
-                            guard recorded != other else { return false }
+                        recorder.start(target, settings: settings) { recorded in
+                            guard !recorded.hasSameKeys(as: other) else { return false }
                             hotKey.wrappedValue = recorded
                             return true
                         }

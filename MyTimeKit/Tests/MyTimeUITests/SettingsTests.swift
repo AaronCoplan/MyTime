@@ -71,3 +71,35 @@ import Testing
         #expect(HotKeyCapture.keyLabel(keyCode: 0x7F, character: "") == nil)
     }
 }
+
+@Suite struct HotKeySameKeysTests {
+    @Test func theLabelDoesNotMakeTwoShortcutsDifferent() {
+        let qwerty = HotKey(keyCode: UInt32(kVK_ANSI_Y), carbonModifiers: UInt32(controlKey | optionKey), keyLabel: "Y")
+        let qwertz = HotKey(keyCode: UInt32(kVK_ANSI_Y), carbonModifiers: UInt32(controlKey | optionKey), keyLabel: "Z")
+        #expect(qwerty.hasSameKeys(as: qwertz))
+        #expect(!qwerty.hasSameKeys(as: nil))
+        var shifted = qwerty
+        shifted.carbonModifiers |= UInt32(shiftKey)
+        #expect(!qwerty.hasSameKeys(as: shifted))
+    }
+}
+
+@MainActor
+@Suite struct HotKeyRecorderTests {
+    @Test func recordingTakesTheShortcutsAwayUntilItEnds() {
+        let settings = makeTestSettings()
+        let recorder = HotKeyRecorder()
+        recorder.start(.panel, settings: settings) { _ in true }
+        #expect(settings.isRecordingHotKey)
+        #expect(recorder.target == .panel)
+        // Starting the other row ends the first recording and begins a new one.
+        recorder.start(.stopAll, settings: settings) { _ in true }
+        #expect(settings.isRecordingHotKey)
+        recorder.stop()
+        #expect(!settings.isRecordingHotKey)
+        #expect(recorder.target == nil)
+        // Stopping again (the view going away after Esc, say) changes nothing.
+        recorder.stop()
+        #expect(!settings.isRecordingHotKey)
+    }
+}

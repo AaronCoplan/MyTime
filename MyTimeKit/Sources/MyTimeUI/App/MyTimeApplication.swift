@@ -165,14 +165,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.alertDismissed()
     }
 
-    /// Registers the global shortcuts now and again whenever the user changes one.
+    /// Registers the global shortcuts now and again whenever the user changes one. While Settings
+    /// records a shortcut neither is registered; both come back when the recording ends.
     private func trackHotKeys(settings: AppSettings) {
+        var suspended = false
+        var panelRegistered = true
+        var stopAllRegistered = true
         withObservationTracking {
-            hotKeys.set(.panel, hotKey: settings.panelHotKey) { [weak self] in self?.panel?.toggle() }
-            hotKeys.set(.stopAll, hotKey: settings.stopAllHotKey) { [weak self] in self?.model?.stopAll() }
+            suspended = settings.isRecordingHotKey
+            let panelKey = settings.panelHotKey
+            let stopAllKey = settings.stopAllHotKey
+            panelRegistered = hotKeys.set(.panel, hotKey: suspended ? nil : panelKey) { [weak self] in
+                self?.panel?.toggle()
+            }
+            stopAllRegistered = hotKeys.set(.stopAll, hotKey: suspended ? nil : stopAllKey) { [weak self] in
+                self?.model?.stopAll()
+            }
         } onChange: { [weak self] in
             Task { @MainActor in self?.trackHotKeys(settings: settings) }
         }
+        // Outside the tracking, and only when they change, so this cannot trigger itself.
+        guard !suspended else { return }
+        if settings.panelHotKeyRefused == panelRegistered { settings.panelHotKeyRefused = !panelRegistered }
+        if settings.stopAllHotKeyRefused == stopAllRegistered { settings.stopAllHotKeyRefused = !stopAllRegistered }
     }
 
     private func contextMenu() -> NSMenu {
