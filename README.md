@@ -1,1 +1,65 @@
 # MyTime
+
+A personal time tracker that lives in the macOS menu bar. Click a type to start or stop its
+timer; several can run at once. Everything stays on this Mac: the app is sandboxed and has no
+network entitlement, and it uses no third-party code.
+
+- Types nest one level. Starting a child also starts its parent; stopping a parent stops its children.
+- Totals count overlapping time once, so a parent's total is the time covered by it or any child.
+- History, reports, CSV export and import, a one-time import from aTimeLogger, an automatic CSV
+  copy, and a daily database backup.
+
+Requires macOS 27 and Xcode 27.
+
+## Build and run
+
+```
+xcodebuild -project MyTime.xcodeproj -scheme MyTime -configuration Debug \
+  -derivedDataPath build/DerivedData build
+open build/DerivedData/Build/Products/Debug/MyTime.app
+```
+
+Or open `MyTime.xcodeproj` in Xcode and run the `MyTime` scheme. The app has no Dock icon: look
+for it in the menu bar, or press ⌃⌥Space to open the panel from anywhere. Right-click the menu
+bar item for Open MyTime, Settings and Quit.
+
+The build is signed ad hoc ("Sign to Run Locally"). To keep it around, copy `MyTime.app` to
+`/Applications`.
+
+## Where the data is
+
+`~/Library/Containers/io.github.aaroncoplan.MyTime/Data/Library/Application Support/MyTime/`
+
+- `mytime.sqlite`: the database (SQLite, write-ahead log).
+- `Backups/mytime-YYYY-MM-DD.sqlite`: one backup per day, the newest 14 kept (30 or 90 in Settings).
+
+Settings can also keep a `mytime.csv` copy up to date in a folder you choose.
+
+## Layout
+
+- `MyTime/`: the app target, a thin shell that calls into the package.
+- `MyTimeKit/`: a local Swift package.
+  - `MyTimeCore`: model, the SQLite store, CSV formats, the aTimeLogger importer, totals. No UI.
+  - `MyTimeUI`: SwiftUI screens and the AppKit shell (menu bar item, panel, windows, shortcuts).
+  - `MyTimeSnapshots`: a development tool that draws every screen to PNG files from sample data.
+
+## Development
+
+```
+cd MyTimeKit
+swift test                                   # all tests
+swift run MyTimeSnapshots /tmp/mytime-shots  # every screen, light and dark, as PNG
+```
+
+To run the app without touching real data, give it a profile. Each profile has its own database
+and preferences:
+
+```
+build/DerivedData/Build/Products/Debug/MyTime.app/Contents/MacOS/MyTime \
+  -MyTimeProfile dev -MyTimeSeedSampleData YES -MyTimeOpen history
+```
+
+- `-MyTimeProfile <name>`: use `Application Support/MyTime-<name>/` and separate preferences.
+- `-MyTimeSeedSampleData YES`: fill an empty database with made-up entries.
+- `-MyTimeOpen panel|history|reports|types|settings`: open that at launch.
+- `-MyTimeDebugLog YES`: print what the app shell is doing to standard error.
