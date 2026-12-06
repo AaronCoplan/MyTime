@@ -153,12 +153,17 @@ private let export = """
     @Test func predictedColorsMatchWhatTheStoreAssignsWithATypeLeftOut() async throws {
         _ = try await store.createType(name: "Work", parentID: nil, colorHex: "#2456C2")
         let file = try parsed()
-        // Reading comes before Sport in the file, so leaving it out moves every later color up.
+        // Types are listed longest first, so Reading comes before Gym @ Errands: leaving it out moves
+        // that one's color up.
         let preview = ATimeLoggerPreview(file, existingTypes: try await store.allTypes(), excluded: ["reading"],
                                          calendar: calendar)
         let nesting = preview.defaultNesting
         let predicted = preview.colors(nesting: nesting)
         #expect(predicted["Reading"] == nil)
+        let whole = ATimeLoggerPreview(file, existingTypes: try await store.allTypes(), calendar: calendar)
+        let wholeColors = whole.colors(nesting: nesting)
+        #expect(predicted["Gym @ Errands"] == wholeColors["Reading"])
+        #expect(predicted["Sport"] == wholeColors["Sport"])
 
         let batch = try await store.applyATimeLoggerImport(preview.selection, parents: preview.parents(nesting: nesting),
                                                            at: Date())

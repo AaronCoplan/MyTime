@@ -46,6 +46,33 @@ import Testing
         }
     }
 
+    /// Why the type is left out after the entries are laid out rather than before: the layout
+    /// reads the order of all types within a day, so the same file without a type's rows would
+    /// put the others at different times.
+    @Test func leavingATypeOutIsNotTheSameAsAFileWithoutIt() throws {
+        // One day, newest first: two stretches of A with B and then C starting after them.
+        let rows = [
+            Row(type: "C", seconds: 3600, from: "2024-03-04", to: "2024-03-04"),
+            Row(type: "A", seconds: 2 * 3600, from: "2024-03-04", to: "2024-03-04"),
+            Row(type: "B", seconds: 3600, from: "2024-03-04", to: "2024-03-04"),
+            Row(type: "A", seconds: 3 * 3600, from: "2024-03-04", to: "2024-03-04"),
+        ]
+        func parse(_ rows: [Row]) throws -> ATimeLoggerImport {
+            try ATimeLoggerImporter.parse(ATimeLoggerFixture.export(rows), fileName: "export.csv", calendar: utc)
+        }
+        let whole = try parse(rows)
+        let withoutA = whole.excluding(typeNames: ["A"], calendar: utc)
+        let fileWithoutA = try parse(rows.filter { $0.type != "A" })
+
+        let c = try #require(whole.entries(of: "C").first)
+        // C starts no earlier than the second stretch of A, which follows the first.
+        #expect(c.start >= at("2024-03-04T12:00:00Z"))
+        #expect(withoutA.entries(of: "C") == [c])
+        #expect(withoutA.entries(of: "B") == whole.entries(of: "B"))
+        // In a file that never had A, nothing holds C back.
+        #expect(fileWithoutA.entries(of: "C").first?.start != c.start)
+    }
+
     @Test func namesMatchIgnoringCaseAndSurroundingSpaces() throws {
         let imp = try sample(calendar: utc)
         let kept = imp.excluding(typeNames: ["  coding @ WORK "], calendar: utc)
@@ -62,6 +89,48 @@ import Testing
         let imp = try sample(calendar: utc)
         #expect(imp.excluding(typeNames: [], calendar: utc) == imp)
         #expect(imp.excluding(typeNames: ["Reading", ""], calendar: utc) == imp)
+    }
+
+    /// An entry too long for its day is placed running into the next one. The days then come
+    /// from where the entries were placed, whatever is left out, so leaving out a type that has
+    /// nothing to do with the last day does not change it.
+    @Test func theDaysDoNotDependOnWhetherAnUnrelatedTypeIsLeftOut() throws {
+        let imp = try ATimeLoggerImporter.parse(ATimeLoggerFixture.export([
+            Row(type: "A", seconds: 13 * 3600, from: "2024-03-05", to: "2024-03-05"),
+            Row(type: "A", seconds: 13 * 3600, from: "2024-03-05", to: "2024-03-05"),
+            Row(type: "C", seconds: 3600, from: "2024-03-04", to: "2024-03-04"),
+            Row(type: "B", seconds: 3600, from: "2024-03-03", to: "2024-03-03"),
+        ]), fileName: "export.csv", calendar: utc)
+        // Two 13-hour entries of one type cannot both fit on the 5th.
+        #expect(imp.dateMismatchCount == 1)
+        #expect(imp.lastDay == at("2024-03-05T00:00:00Z"))
+        let lastEnd = try #require(imp.entries.map(\.end).max())
+        #expect(lastEnd > at("2024-03-06T00:00:00Z"))
+
+        let everything = imp.excluding(typeNames: [], calendar: utc)
+        let withoutC = imp.excluding(typeNames: ["C"], calendar: utc)
+        #expect(everything.entries == imp.entries)
+        #expect(everything.firstDay == at("2024-03-03T00:00:00Z"))
+        #expect(everything.lastDay == at("2024-03-06T00:00:00Z"))
+        #expect(withoutC.firstDay == everything.firstDay)
+        #expect(withoutC.lastDay == everything.lastDay)
+        // Leaving out the type that holds the last day does move it.
+        #expect(imp.excluding(typeNames: ["A"], calendar: utc).lastDay == at("2024-03-04T00:00:00Z"))
+    }
+
+    /// The days are read in the calendar given here, not the one the file was parsed in, so they
+    /// agree with each other if the Mac's time zone changes while the preview is open.
+    @Test func theDaysAreReadInTheGivenCalendarWhateverIsLeftOut() throws {
+        let losAngeles = ATimeLoggerFixture.calendar("America/Los_Angeles")
+        let tokyo = ATimeLoggerFixture.calendar("Asia/Tokyo")
+        let imp = try ATimeLoggerImporter.parse(ATimeLoggerFixture.export([
+            Row(type: "A", seconds: 3600, from: "2024-03-05", to: "2024-03-05"),
+            Row(type: "B", seconds: 3600, from: "2024-03-04", to: "2024-03-04"),
+        ]), fileName: "export.csv", calendar: losAngeles)
+        let everything = imp.excluding(typeNames: [], calendar: tokyo)
+        let withoutB = imp.excluding(typeNames: ["B"], calendar: tokyo)
+        #expect(everything.lastDay == withoutB.lastDay)
+        #expect(everything.lastDay == tokyo.startOfDay(for: try #require(imp.entries.last).end))
     }
 
     @Test func firstAndLastDayFollowTheRemainingEntries() throws {

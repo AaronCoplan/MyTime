@@ -295,6 +295,7 @@ public struct ImportSheet: View {
             defer { isImporting = false }
             do {
                 _ = try await model.store.applyATimeLoggerImport(parsed, parents: parents, at: at)
+                guard isStillShown else { return }
                 navigation.section = .history
                 navigation.historyDate = parsed.lastDay
                 dismiss()
@@ -306,6 +307,10 @@ public struct ImportSheet: View {
         }
     }
 
+    /// False once another file has been chosen from elsewhere (Settings has its own Import
+    /// button) while this sheet's import ran. Dismissing then would close that file's sheet.
+    private var isStillShown: Bool { navigation.importFile?.id == file.id }
+
     private func applyMyTime(_ rows: [CSVEntryRow]) {
         isImporting = true
         applyError = nil
@@ -313,6 +318,7 @@ public struct ImportSheet: View {
             defer { isImporting = false }
             do {
                 _ = try await model.store.applyCSVImport(rows)
+                guard isStillShown else { return }
                 dismiss()
             } catch {
                 applyProblems = ImportContent.problemLines(error)
