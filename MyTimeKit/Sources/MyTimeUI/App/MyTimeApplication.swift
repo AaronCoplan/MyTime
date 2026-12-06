@@ -90,6 +90,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         services = BackgroundServices(model: model, settings: settings, environment: environment)
         services?.start()
         trackHotKeys(settings: settings)
+        trackAlerts(model: model)
+    }
+
+    /// The main window shows failures itself. When it is not open (a timer toggled from the panel
+    /// or a shortcut, say) there is nowhere for SwiftUI to put the alert, so it is shown here.
+    private func trackAlerts(model: AppModel) {
+        withObservationTracking {
+            _ = model.alert
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.showAlertIfNoWindowWill(model: model)
+                self?.trackAlerts(model: model)
+            }
+        }
+    }
+
+    private func showAlertIfNoWindowWill(model: AppModel) {
+        guard let failure = model.alert, windows?.isMainVisible != true else { return }
+        model.alert = nil
+        panel?.close()
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = failure.title
+        alert.informativeText = failure.message
+        windows?.bringAppForward()
+        alert.runModal()
     }
 
     /// Registers the global shortcuts now and again whenever the user changes one.

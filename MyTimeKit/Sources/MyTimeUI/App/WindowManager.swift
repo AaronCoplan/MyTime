@@ -43,8 +43,15 @@ final class WindowManager {
         present(settingsWindow)
     }
 
-    private func present(_ window: NSWindow?) {
+    /// True while the main window is on screen, which is where failures are normally reported.
+    var isMainVisible: Bool { mainWindow?.isVisible == true && mainWindow?.isMiniaturized == false }
+
+    func bringAppForward() {
         (NSApp as ForcedActivation).activateInFrontOfOtherApps()
+    }
+
+    private func present(_ window: NSWindow?) {
+        bringAppForward()
         window?.makeKeyAndOrderFront(nil)
         // If activation is refused anyway, the window is at least visible rather than buried.
         window?.orderFrontRegardless()
