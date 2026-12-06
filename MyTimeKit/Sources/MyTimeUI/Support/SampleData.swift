@@ -1,8 +1,8 @@
 import Foundation
 import MyTimeCore
 
-/// Made-up data for development: the screenshot tool and `-MyTimeSeedSampleData YES` on a test
-/// profile. It mirrors what the design mockups show.
+/// Made-up data for development: the screenshot tool and `-MyTimeSeedSampleData YES`, which the
+/// app honors only together with `-MyTimeProfile`. It mirrors what the design mockups show.
 public enum SampleData {
     /// Sunday 6 December 2026 at 3:14:40 PM in the calendar's time zone.
     public static func referenceNow(calendar: Calendar) -> Date {

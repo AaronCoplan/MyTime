@@ -54,7 +54,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.settings = settings
             assemble(model: model, settings: settings, environment: environment)
             model.start()
-            if environment.defaults.bool(forKey: "MyTimeSeedSampleData") {
+            // Development only: made-up data must never reach the real database.
+            if environment.profile != nil, environment.defaults.bool(forKey: "MyTimeSeedSampleData") {
                 Task { try? await SampleData.seedIfEmpty(store, calendar: model.calendar, now: model.now()) }
             }
             handleLaunchArguments()

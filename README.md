@@ -59,8 +59,10 @@ build/DerivedData/Build/Products/Debug/MyTime.app/Contents/MacOS/MyTime \
   -MyTimeProfile dev -MyTimeSeedSampleData YES -MyTimeOpen history
 ```
 
-- `-MyTimeProfile <name>`: use `Application Support/MyTime-<name>/` and separate preferences.
-- `-MyTimeSeedSampleData YES`: fill an empty database with made-up entries.
+- `-MyTimeProfile <name>`: use `Application Support/MyTime-<name>/` and separate preferences. One copy
+  runs per data directory; a second one started on the same profile brings the first forward and quits.
+- `-MyTimeSeedSampleData YES`: fill an empty database with made-up entries. Only together with
+  `-MyTimeProfile`; without a profile it does nothing, so it never reaches real data.
 - `-MyTimeOpen panel|history|reports|types|settings`: open that at launch.
 - `-MyTimeImport <path>`: open the import sheet for a file inside the app's container.
 - `-MyTimeDebugLog YES`: print what the app shell is doing to standard error.
