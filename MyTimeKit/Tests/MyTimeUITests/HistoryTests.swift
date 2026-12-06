@@ -261,6 +261,19 @@ private func plain(_ text: String) -> String {
         #expect(draft.durationSeconds(now: now) == 16 * 3600 - 17)
     }
 
+    @Test func saveRefusesAnEndThatHasNotHappenedYet() {
+        // `now` is December 6, 2026, 3:14:40 PM.
+        var draft = EntryDraft.editing(Entry(typeID: typeID, start: date(cal, 2026, 12, 6, 9, 0),
+                                             end: date(cal, 2026, 12, 6, 10, 0)), now: now)
+        #expect(draft.canSave(now: now))
+        draft.setEnd(date(cal, 2027, 1, 6, 10, 0))
+        #expect(draft.problem(now: now) == .endInFuture)
+        draft.setEnd(date(cal, 2026, 12, 6, 15, 15))
+        #expect(draft.problem(now: now) == .endInFuture)
+        draft.setEnd(date(cal, 2026, 12, 6, 15, 14))
+        #expect(draft.canSave(now: now))
+    }
+
     @Test func runningEntryKeepsRunning() {
         let running = Entry(typeID: typeID, start: date(cal, 2026, 12, 6, 9, 2))
         var draft = EntryDraft.editing(running, now: now)

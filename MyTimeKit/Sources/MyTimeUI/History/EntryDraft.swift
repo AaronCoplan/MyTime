@@ -85,13 +85,16 @@ struct EntryDraft: Equatable {
     enum Problem: Equatable {
         case endNotAfterStart
         case startInFuture
+        case endInFuture
     }
 
-    /// Why Save is disabled, if it is. A running entry cannot start after now; any other entry
-    /// must end after it starts (an entry of no length records nothing).
+    /// Why Save is disabled, if it is. A running entry cannot start after now. Any other entry
+    /// must end after it starts (an entry of no length records nothing) and cannot end after now:
+    /// one slip in the date field would otherwise record weeks that have not happened.
     func problem(now: Date) -> Problem? {
         if isRunning { return start > now ? .startInFuture : nil }
-        return end > start ? nil : .endNotAfterStart
+        guard end > start else { return .endNotAfterStart }
+        return end > now ? .endInFuture : nil
     }
 
     func canSave(now: Date) -> Bool { problem(now: now) == nil }
