@@ -20,6 +20,8 @@ private final class PanelWindow: NSPanel {
 final class PanelController: NSObject, NSWindowDelegate {
     private let window: PanelWindow
     private let host: NSHostingController<AnyView>
+    /// Off while the panel is hidden, so its clocks stop ticking.
+    private let presence: ScreenPresence
     private let model: AppModel
     private let anchor: () -> NSStatusBarButton?
     private var keyMonitor: Any?
@@ -38,12 +40,15 @@ final class PanelController: NSObject, NSWindowDelegate {
         // A solid background, not a translucent material: over a dark window the popover material
         // turns mid-gray in light appearance and the secondary text loses its contrast.
         let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
-        host = NSHostingController(rootView: AnyView(
-            content
+        let presence = ScreenPresence()
+        self.presence = presence
+        host = NSHostingController(rootView: AnyView(OnScreenRoot(
+            presence: presence,
+            content: content
                 .background(Theme.windowBackground)
                 .clipShape(shape)
                 .overlay(shape.strokeBorder(Theme.hairline, lineWidth: 1))
-        ))
+        )))
         // The non-activating style has to be there from the start; adding it later does not take.
         window = PanelWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 200),
                              styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
@@ -86,6 +91,8 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     func show() {
         guard !isShown else { return }
+        // Before laying out, so the panel opens with the current time rather than the time it closed at.
+        presence.isOnScreen = true
         place()
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(host.view)
@@ -98,6 +105,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         guard isShown else { return }
         removeMonitors()
         window.orderOut(nil)
+        presence.isOnScreen = false
         anchor()?.highlight(false)
         Log.note("panel closed")
     }

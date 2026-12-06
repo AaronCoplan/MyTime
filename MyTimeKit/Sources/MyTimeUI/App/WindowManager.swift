@@ -7,6 +7,10 @@ import SwiftUI
 final class WindowManager {
     private var mainWindow: NSWindow?
     private var settingsWindow: NSWindow?
+    /// Whether the main window can be seen: off while it is closed, miniaturized, fully covered or
+    /// on another Space, so its clocks stop ticking.
+    private let mainPresence = ScreenPresence()
+    private var mainObservers: [any NSObjectProtocol] = []
     private let makeMain: () -> AnyView
     private let makeSettings: () -> AnyView
 
@@ -18,7 +22,8 @@ final class WindowManager {
     func showMain() {
         let isNew = mainWindow == nil
         if isNew {
-            let window = NSWindow(contentViewController: NSHostingController(rootView: makeMain()))
+            let root = AnyView(OnScreenRoot(presence: mainPresence, content: makeMain()))
+            let window = NSWindow(contentViewController: NSHostingController(rootView: root))
             window.title = "MyTime"
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             window.setContentSize(NSSize(width: 1200, height: 780))
@@ -27,7 +32,10 @@ final class WindowManager {
             window.center()
             window.setFrameAutosaveName("MyTimeMainWindow")
             mainWindow = window
+            observeVisibility(of: window, presence: mainPresence)
         }
+        // On before it shows, so it opens with the current time; the occlusion state follows.
+        mainPresence.isOnScreen = true
         present(mainWindow)
         // A new window puts the cursor in the first text field it finds. On Types that is the
         // selected type's name, where a stray keystroke would rename it.
@@ -45,6 +53,24 @@ final class WindowManager {
             settingsWindow = window
         }
         present(settingsWindow)
+    }
+
+    /// Keeps `presence` in step with what the user can see of `window`. The occlusion state covers
+    /// a window that is covered, miniaturized, on another Space or ordered out; closing is handled
+    /// as well, in case it arrives before the occlusion change.
+    private func observeVisibility(of window: NSWindow, presence: ScreenPresence) {
+        let center = NotificationCenter.default
+        let update: @Sendable (Notification) -> Void = { [weak window] note in
+            let isLeaving = note.name == NSWindow.willCloseNotification || note.name == NSWindow.didMiniaturizeNotification
+            MainActor.assumeIsolated {
+                guard let window else { return }
+                presence.isOnScreen = !isLeaving && window.isVisible && window.occlusionState.contains(.visible)
+            }
+        }
+        mainObservers = [
+            NSWindow.didChangeOcclusionStateNotification, NSWindow.willCloseNotification,
+            NSWindow.didMiniaturizeNotification,
+        ].map { center.addObserver(forName: $0, object: window, queue: .main, using: update) }
     }
 
     /// Where a failure reported now should be shown.

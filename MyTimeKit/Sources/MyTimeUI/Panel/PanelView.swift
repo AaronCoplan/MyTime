@@ -8,6 +8,7 @@ public struct PanelView: View {
     @Environment(AppModel.self) private var model
     @Environment(AppActions.self) private var actions
     @Environment(\.locale) private var locale
+    @Environment(\.isOnScreen) private var isOnScreen
 
     public init() {}
 
@@ -22,8 +23,9 @@ public struct PanelView: View {
                 PanelEmptyState { actions.openMainWindow(.types) }
             } else {
                 // The clocks, totals and timeline all move with the second. Ticking just after each
-                // whole second keeps the floored clocks from lagging or skipping a second.
-                TimelineView(.periodic(from: Self.nextWholeSecond(), by: 1)) { _ in
+                // whole second keeps the floored clocks from lagging or skipping a second. Nothing
+                // ticks while the panel is hidden.
+                TimelineView(EverySecond(from: Self.nextWholeSecond(), isActive: isOnScreen)) { _ in
                     let now = model.now()
                     VStack(spacing: 0) {
                         if let label = content.runningLabel {

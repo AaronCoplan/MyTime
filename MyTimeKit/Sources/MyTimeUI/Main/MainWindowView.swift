@@ -98,13 +98,14 @@ private struct SidebarButton: View {
 /// The timers running right now, ticking, at the foot of the sidebar.
 private struct RunningNow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.isOnScreen) private var isOnScreen
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Rectangle().fill(Theme.hairline).frame(height: 1)
             SectionLabel("Running now")
                 .padding(.top, 4)
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
+            TimelineView(EverySecond(isActive: isOnScreen)) { _ in
                 let now = model.now()
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(model.displayTypes.filter { model.runningEntry(for: $0.id) != nil }) { type in
