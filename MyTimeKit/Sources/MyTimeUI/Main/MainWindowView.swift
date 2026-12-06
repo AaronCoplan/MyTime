@@ -9,7 +9,6 @@ public struct MainWindowView: View {
     public init() {}
 
     public var body: some View {
-        @Bindable var model = model
         @Bindable var navigation = navigation
         HStack(spacing: 0) {
             Sidebar()
@@ -29,8 +28,17 @@ public struct MainWindowView: View {
         .sheet(item: $navigation.importFile) { file in
             ImportSheet(file: file)
         }
-        .alert(item: $model.alert) { alert in
+        .alert(item: windowAlert) { alert in
             Alert(title: Text(alert.title), message: Text(alert.message), dismissButton: .default(Text("OK")))
+        }
+    }
+
+    /// The failure the app shell has put in this window, if any.
+    private var windowAlert: Binding<AppAlert?> {
+        Binding {
+            model.shownAlert.flatMap { $0.inMainWindow ? $0.alert : nil }
+        } set: { newValue in
+            if newValue == nil, model.shownAlert?.inMainWindow == true { model.alertDismissed() }
         }
     }
 }

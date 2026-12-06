@@ -47,8 +47,10 @@ final class WindowManager {
         present(settingsWindow)
     }
 
-    /// True while the main window is on screen, which is where failures are normally reported.
-    var isMainVisible: Bool { mainWindow?.isVisible == true && mainWindow?.isMiniaturized == false }
+    /// Where a failure reported now should be shown.
+    var alertPlacement: AlertPlacement {
+        AlertPlacement.choose(main: mainWindow.map { AlertPlacement.MainWindowState(app: NSApp, window: $0) })
+    }
 
     func bringAppForward() {
         (NSApp as ForcedActivation).activateInFrontOfOtherApps()

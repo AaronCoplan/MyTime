@@ -38,7 +38,29 @@ public final class AppModel {
     /// `.task(id:)` so they refetch when anything changes.
     public private(set) var revision = 0
     public private(set) var isLoaded = false
-    public var alert: AppAlert?
+    /// Failures not yet shown, oldest first. The app shell shows them one at a time, so none is
+    /// lost when several arrive together or while another is on screen.
+    public private(set) var pendingAlerts: [AppAlert] = []
+    /// The failure on screen now, and whether the main window is the one showing it.
+    public private(set) var shownAlert: ShownAlert?
+
+    public struct ShownAlert: Equatable, Sendable {
+        public var alert: AppAlert
+        public var inMainWindow: Bool
+    }
+
+    /// The oldest failure waiting to be shown. Setting a value reports another failure; setting
+    /// nil drops the oldest waiting one.
+    public var alert: AppAlert? {
+        get { pendingAlerts.first }
+        set {
+            if let newValue {
+                report(newValue)
+            } else if !pendingAlerts.isEmpty {
+                pendingAlerts.removeFirst()
+            }
+        }
+    }
 
     @ObservationIgnored private let clock: @MainActor () -> Date
     @ObservationIgnored private var observation: Task<Void, Never>?
@@ -90,7 +112,7 @@ public final class AppModel {
             revision &+= 1
             isLoaded = true
         } catch {
-            alert = AppAlert(error: error)
+            report(AppAlert(error: error))
         }
     }
 
@@ -117,6 +139,31 @@ public final class AppModel {
         Totals.summary(entries: todayEntries, types: types, in: today, now: now)
     }
 
+    // MARK: Failures
+
+    /// Queues a failure to show. The same words as the newest one already waiting (or on screen,
+    /// with nothing waiting) are not queued twice, so a failure that repeats on every reload does
+    /// not pile up.
+    public func report(_ failure: AppAlert) {
+        let newest = pendingAlerts.last ?? shownAlert?.alert
+        if let newest, newest.title == failure.title, newest.message == failure.message { return }
+        pendingAlerts.append(failure)
+    }
+
+    /// Moves the oldest waiting failure on screen. Nothing happens while another is shown.
+    @discardableResult
+    func showNextAlert(inMainWindow: Bool) -> AppAlert? {
+        guard shownAlert == nil, !pendingAlerts.isEmpty else { return nil }
+        let next = pendingAlerts.removeFirst()
+        shownAlert = ShownAlert(alert: next, inMainWindow: inMainWindow)
+        return next
+    }
+
+    /// The failure on screen was dismissed.
+    func alertDismissed() {
+        shownAlert = nil
+    }
+
     // MARK: Writing
 
     public func toggle(_ typeID: UUID, exclusive: Bool = false) {
@@ -141,7 +188,7 @@ public final class AppModel {
         do {
             return try await work(store)
         } catch {
-            alert = AppAlert(error: error)
+            report(AppAlert(error: error))
             return nil
         }
     }

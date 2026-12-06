@@ -130,29 +130,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         trackAlerts(model: model)
     }
 
-    /// The main window shows failures itself. When it is not open (a timer toggled from the panel
-    /// or a shortcut, say) there is nowhere for SwiftUI to put the alert, so it is shown here.
+    /// Shows reported failures one at a time: in the main window when the user is looking at it,
+    /// otherwise in an alert of its own (a timer toggled from the panel or a shortcut, say).
+    /// Failures that arrive while one is on screen wait their turn.
     private func trackAlerts(model: AppModel) {
         withObservationTracking {
-            _ = model.alert
+            _ = model.pendingAlerts
+            _ = model.shownAlert
         } onChange: { [weak self] in
             Task { @MainActor in
-                self?.showAlertIfNoWindowWill(model: model)
+                // Re-armed before showing anything, so a failure reported while an alert is up
+                // is noticed and shown once it is dismissed.
                 self?.trackAlerts(model: model)
+                self?.showNextAlert(model: model)
             }
         }
     }
 
-    private func showAlertIfNoWindowWill(model: AppModel) {
-        guard let failure = model.alert, windows?.isMainVisible != true else { return }
-        model.alert = nil
+    private func showNextAlert(model: AppModel) {
+        guard model.shownAlert == nil, !model.pendingAlerts.isEmpty, let windows else { return }
+        if windows.alertPlacement == .mainWindow {
+            model.showNextAlert(inMainWindow: true)
+            return
+        }
+        guard let failure = model.showNextAlert(inMainWindow: false) else { return }
         panel?.close()
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = failure.title
         alert.informativeText = failure.message
-        windows?.bringAppForward()
+        windows.bringAppForward()
         alert.runModal()
+        // Clearing it is a change the tracking sees, which shows the next one.
+        model.alertDismissed()
     }
 
     /// Registers the global shortcuts now and again whenever the user changes one.
