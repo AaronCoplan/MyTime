@@ -129,4 +129,16 @@ import Testing
         let kept = PanelContent.timelineTypes(types, summary: summary, running: running)
         #expect(kept.map(\.name) == ["T2", "T7", "T10"])
     }
+
+    @Test func timelineKeepsTheBusiestEightOnABusyDay() {
+        let types = (0..<12).map { ActivityType(name: "T\($0)", colorHex: "#2456C2", sortOrder: $0) }
+        // Time grows down the list, except T3 which has as little as T0. Lanes keep display order.
+        var seconds = Dictionary(uniqueKeysWithValues: types.enumerated().map { ($1.id, 60 * ($0 + 1)) })
+        seconds[types[3].id] = 60
+        let kept = PanelContent.timelineTypes(types, summary: TimeSummary(rollupSeconds: seconds), running: [])
+        #expect(kept.map(\.name) == ["T4", "T5", "T6", "T7", "T8", "T9", "T10", "T11"])
+        seconds[types[0].id] = 99_999
+        let withFirst = PanelContent.timelineTypes(types, summary: TimeSummary(rollupSeconds: seconds), running: [])
+        #expect(withFirst.map(\.name) == ["T0", "T5", "T6", "T7", "T8", "T9", "T10", "T11"])
+    }
 }

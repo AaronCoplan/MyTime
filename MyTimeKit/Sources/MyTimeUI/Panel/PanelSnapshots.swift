@@ -32,7 +32,7 @@ extension SnapshotCatalog {
         let now = context.model.now()
         let types = try await store.allTypes()
         guard let work = types.first(where: { $0.name == "Work" }),
-              let inHouse = types.first(where: { $0.name == "In House" }) else { return }
+              let inHouse = types.first(where: { $0.name == "In House" }) else { throw SampleTypesMissing() }
 
         let email = try await store.createType(name: "Email", parentID: work.id, colorHex: nil)
         _ = try await store.createType(name: "Meetings", parentID: work.id, colorHex: nil)
@@ -51,4 +51,7 @@ extension SnapshotCatalog {
                                         end: now.addingTimeInterval(-4.6 * hour), comment: "")
         try await store.startTimer(typeID: piano.id, at: now.addingTimeInterval(-(18 * 60 + 5)), exclusive: false)
     }
+
+    /// The sample data no longer has the types this screenshot builds on.
+    private struct SampleTypesMissing: Error {}
 }

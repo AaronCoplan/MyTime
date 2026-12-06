@@ -83,11 +83,22 @@ struct PanelContent: Equatable {
     static let compactThreshold = 8
 
     /// Types that get a lane in the Today timeline. A short list shows every type, as the design
-    /// does; a long one would push the panel off the screen, so idle types drop out of it.
+    /// does; a long one would push the panel off the screen, so idle types drop out of it, and on a
+    /// busy day only the `compactThreshold` types with the most time stay (in display order).
     static func timelineTypes(_ types: [ActivityType], summary: TimeSummary, running: [Entry]) -> [ActivityType] {
         guard types.count > compactThreshold else { return types }
         let runningIDs = Set(running.map(\.typeID))
-        return types.filter { (summary.rollupSeconds[$0.id] ?? 0) > 0 || runningIDs.contains($0.id) }
+        let active = types.enumerated().filter { _, type in
+            (summary.rollupSeconds[type.id] ?? 0) > 0 || runningIDs.contains(type.id)
+        }
+        guard active.count > compactThreshold else { return active.map(\.element) }
+        let busiest = active
+            .sorted { a, b in
+                let (timeA, timeB) = (summary.rollupSeconds[a.element.id] ?? 0, summary.rollupSeconds[b.element.id] ?? 0)
+                return timeA != timeB ? timeA > timeB : a.offset < b.offset
+            }
+            .prefix(compactThreshold)
+        return busiest.sorted { $0.offset < $1.offset }.map(\.element)
     }
 
     // MARK: Layout
