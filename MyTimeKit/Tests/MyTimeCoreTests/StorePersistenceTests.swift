@@ -59,6 +59,9 @@ import Testing
             try db.execute("CREATE TABLE notes (body TEXT)")
         }
         #expect(throws: StoreError.notAMyTimeDatabase) { _ = try Store(location: .file(url)) }
+        // Refused before any setting was written to it.
+        let mode = try SQLiteConnection(location: .file(url), readOnly: true).scalarText("PRAGMA journal_mode")
+        #expect(mode == "delete")
     }
 
     @Test func integrityCheckPassesOnAFreshStore() async throws {

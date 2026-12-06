@@ -9,6 +9,8 @@ public enum ImportFileKind: Sendable {
 public func detectImportFileKind(_ data: Data) -> ImportFileKind {
     var body = data[...]
     if body.starts(with: [0xEF, 0xBB, 0xBF]) { body = body.dropFirst(3) }
+    // The aTimeLogger importer skips blank lines anywhere, including before the header.
+    body = body.drop { $0 == UInt8(ascii: "\n") || $0 == UInt8(ascii: "\r") }
     let firstLine = body.prefix { $0 != UInt8(ascii: "\n") && $0 != UInt8(ascii: "\r") }
     guard let text = String(data: Data(firstLine), encoding: .utf8),
           let fields = try? CSV.parse(text).first

@@ -56,6 +56,48 @@ import Testing
         #expect(imp.lineCount == 5)
     }
 
+    @Test func blankLinesAnywhereAreSkipped() throws {
+        let text = "\nActivity type,Duration,From,To,Comment,Tags\n\nWork,01:00:00,2024-01-03,2024-01-03,,\n\n\n"
+            + "Work,01:00:00,2024-01-02,2024-01-02,,\r\n\r\nWork,01:00:00,2024-01-01,2024-01-01,,\n\n,\n\n"
+            + "Activity type,Duration,Percent\nWork,03:00:00,100.00%\n\nTotal,03:00\n\n"
+        let imp = try ATimeLoggerImporter.parse(Data(text.utf8), fileName: "x.csv", calendar: utc)
+        #expect(imp.entries.count == 3)
+    }
+
+    @Test func anEntryAfterTheSeparatorIsAnErrorNotDropped() {
+        let text = """
+            Activity type,Duration,From,To,Comment,Tags
+            Work,01:00:00,2024-01-03,2024-01-03,,
+            ,
+            Work,01:00:00,2024-01-02,2024-01-02,,
+            Activity type,Duration,Percent
+            Work,01:00:00,2024-01-01,2024-01-01
+            Work,02:00:00,100.00%
+            Total,02:00
+
+            """
+        #expect(throws: ATimeLoggerImportError(issues: [.init(line: 4, kind: .entryAfterEnd),
+                                                        .init(line: 6, kind: .entryAfterEnd)])) {
+            try ATimeLoggerImporter.parse(Data(text.utf8), fileName: "x.csv", calendar: utc)
+        }
+    }
+
+    @Test func doubledCarriageReturnsAreBlankLinesNotAnEnd() throws {
+        let text = "Activity type,Duration,From,To,Comment,Tags\r\r\nWork,01:00:00,2024-01-02,2024-01-02,,\r\r\n"
+            + "Work,01:00:00,2024-01-01,2024-01-01,,\r\r\n,\r\r\nActivity type,Duration,Percent\r\r\n"
+        let imp = try ATimeLoggerImporter.parse(Data(text.utf8), fileName: "x.csv", calendar: utc)
+        #expect(imp.entries.count == 2)
+    }
+
+    @Test func anAbsurdDurationIsPlacedWithoutCrashingOrOverlapping() throws {
+        let text = "Activity type,Duration,From,To\nWork,9999999:59:59,2024-01-01,2024-01-01\n"
+            + "Work,00:00:00,2024-01-01,2024-01-01\n"
+        let imp = try ATimeLoggerImporter.parse(Data(text.utf8), fileName: "x.csv", calendar: utc)
+        #expect(imp.entries.count == 2)
+        #expect(!imp.hasSameTypeOverlap)
+        #expect(imp.dateMismatchCount == 1)
+    }
+
     @Test func reportsEveryBadRowWithItsLine() {
         let text = """
             Activity type,Duration,From,To,Comment,Tags

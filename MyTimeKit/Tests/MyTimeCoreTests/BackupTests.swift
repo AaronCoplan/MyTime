@@ -103,12 +103,44 @@ import Testing
         #expect(again == BackupRotation.Outcome(created: nil, deleted: []))
     }
 
-    @Test func createsTheDirectoryAndNeverDeletesTodaysBackup() async throws {
+    @Test func createsTheDirectoryAndKeepsTodaysBackupEvenWithKeepZero() async throws {
         let dir = try TemporaryDirectory()
         let backups = dir.url.appending(path: "nested/Backups", directoryHint: .isDirectory)
         let store = try Store(location: .inMemory)
         let outcome = try await BackupRotation.run(store: store, directory: backups, keep: 0, now: now, calendar: newYork)
         #expect(outcome.deleted.isEmpty)
         #expect(try FileManager.default.contentsOfDirectory(atPath: backups.path) == ["mytime-2026-12-06.sqlite"])
+    }
+
+    @Test func aFutureDatedBackupNeverEvictsTodays() async throws {
+        let dir = try TemporaryDirectory()
+        try Data("future".utf8).write(to: dir.file("mytime-2099-01-01.sqlite"))
+        let store = try Store(location: .inMemory)
+        let outcome = try await BackupRotation.run(store: store, directory: dir.url, keep: 1, now: now, calendar: newYork)
+        #expect(outcome.created?.lastPathComponent == "mytime-2026-12-06.sqlite")
+        #expect(outcome.deleted.isEmpty)
+        #expect(Set(try FileManager.default.contentsOfDirectory(atPath: dir.url.path))
+                == ["mytime-2026-12-06.sqlite", "mytime-2099-01-01.sqlite"])
+    }
+
+    /// Files written in no particular order, some dated after today: today's plus the newest
+    /// `keep - 1` earlier ones stay, later-dated files are untouched, older ones go.
+    @Test func keepsTodayAndTheNewestEarlierOnesWhateverTheOrderAndIgnoresLaterDates() async throws {
+        let dir = try TemporaryDirectory()
+        let names = ["mytime-2026-12-01.sqlite", "mytime-2027-03-01.sqlite", "mytime-2026-11-30.sqlite",
+                     "mytime-2026-12-07.sqlite", "mytime-2026-12-05.sqlite", "mytime-2025-12-31.sqlite",
+                     "mytime-2026-12-03.sqlite", "mytime-2030-01-01.sqlite", "mytime-2026-12-06.sqlite"]
+        for name in names { try Data(name.utf8).write(to: dir.file(name)) }
+        let store = try Store(location: .inMemory)
+
+        let outcome = try await BackupRotation.run(store: store, directory: dir.url, keep: 3, now: now, calendar: newYork)
+        // Today's already existed, so it is not rewritten.
+        #expect(outcome.created == nil)
+        #expect(try Data(contentsOf: dir.file("mytime-2026-12-06.sqlite")) == Data("mytime-2026-12-06.sqlite".utf8))
+        #expect(outcome.deleted.map(\.lastPathComponent)
+                == ["mytime-2025-12-31.sqlite", "mytime-2026-11-30.sqlite", "mytime-2026-12-01.sqlite"])
+        #expect(Set(try FileManager.default.contentsOfDirectory(atPath: dir.url.path))
+                == ["mytime-2026-12-03.sqlite", "mytime-2026-12-05.sqlite", "mytime-2026-12-06.sqlite",
+                    "mytime-2026-12-07.sqlite", "mytime-2027-03-01.sqlite", "mytime-2030-01-01.sqlite"])
     }
 }

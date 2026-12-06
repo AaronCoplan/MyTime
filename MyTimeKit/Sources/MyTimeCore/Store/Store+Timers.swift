@@ -80,6 +80,31 @@ extension Store {
         for entry in running { try endEntry(entry, at: at) }
     }
 
+    /// The closing check for any write that can change which entries run outside the timer
+    /// paths (entry edits, re-parenting, merges, imports). Restores "a running child implies a
+    /// running parent" the way `startTimer` would have: an idle parent starts at the earliest start
+    /// among its running children. Then refuses the write if an archived type would be running,
+    /// including a parent that would have to be started.
+    func enforceTimerRules() throws {
+        let orphans = try db.query("""
+            SELECT c.parent_id, min(e.start_at) FROM entry e JOIN activity_type c ON c.id = e.type_id
+            WHERE e.end_at IS NULL AND c.parent_id IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM entry p WHERE p.type_id = c.parent_id AND p.end_at IS NULL)
+            GROUP BY c.parent_id
+            """) { (try Self.uuid($0, 0), Self.date($0, 1)) }
+        for (parentID, start) in orphans {
+            let parent = try requireType(parentID)
+            if parent.isArchived { throw StoreError.typeIsArchived(parentID) }
+            try insertEntry(Entry(typeID: parentID, start: start))
+        }
+        if let archived = try db.query("""
+            SELECT t.id FROM entry e JOIN activity_type t ON t.id = e.type_id
+            WHERE e.end_at IS NULL AND t.archived_at IS NOT NULL LIMIT 1
+            """, [], { try Self.uuid($0, 0) }).first {
+            throw StoreError.typeIsArchived(archived)
+        }
+    }
+
     /// Ends a running entry no earlier than its start; one that would last zero seconds is deleted.
     func endEntry(_ entry: Entry, at: Date) throws {
         let end = max(at.wholeSeconds, entry.start)

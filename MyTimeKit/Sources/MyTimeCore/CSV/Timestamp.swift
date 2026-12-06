@@ -74,6 +74,16 @@ enum Timestamp {
         return "\(s / 3600):\(pad(s / 60 % 60, 2)):\(pad(s % 60, 2))"
     }
 
+    /// Reads what `clock` writes: `H:MM:SS` with one or more hour digits. Nil for anything else.
+    static func parseClock(_ text: String) -> Int? {
+        let parts = text.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 3, (1...9).contains(parts[0].utf8.count), parts[1].utf8.count == 2,
+              parts[2].utf8.count == 2, parts.allSatisfy({ $0.utf8.allSatisfy(isDigit) }),
+              let h = Int(parts[0]), let m = Int(parts[1]), let s = Int(parts[2]), m < 60, s < 60
+        else { return nil }
+        return h * 3600 + m * 60 + s
+    }
+
     // MARK: Civil calendar (proleptic Gregorian), after Howard Hinnant's days_from_civil.
 
     static func days(fromCivil year: Int, _ month: Int, _ day: Int) -> Int {

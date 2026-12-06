@@ -14,6 +14,8 @@ import Testing
         let bom = Data([0xEF, 0xBB, 0xBF])
         #expect(detectImportFileKind(bom + Data("Activity type,Duration,From,To,Comment,Tags\nWork,01:00:00,2024-01-01,2024-01-01,,\n".utf8)) == .aTimeLogger)
         #expect(detectImportFileKind(Data("Activity type,Duration,From,To\r\n".utf8)) == .aTimeLogger)
+        // The importer skips blank lines before the header, so detection does too.
+        #expect(detectImportFileKind(bom + Data("\r\n\nActivity type,Duration,From,To\n".utf8)) == .aTimeLogger)
     }
 
     @Test func rejectsAnythingElse() {

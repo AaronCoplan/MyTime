@@ -15,6 +15,8 @@ public struct MyTimeCSVError: Error, Hashable, Sendable, CustomStringConvertible
             case badTimestamp(column: String, value: String)
             case endBeforeStart
             case badApproximate(String)
+            /// A row with no end needs its `duration` as `H:MM:SS`.
+            case badDuration(String)
         }
 
         /// 1-based line in the file.
@@ -38,6 +40,7 @@ public struct MyTimeCSVError: Error, Hashable, Sendable, CustomStringConvertible
             case let .badTimestamp(column, value): "invalid \(column) \"\(value)\""
             case .endBeforeStart: "end is before start"
             case let .badApproximate(value): "invalid approximate \"\(value)\""
+            case let .badDuration(value): "invalid duration \"\(value)\""
             }
             return "Line \(line): \(what)"
         }
@@ -88,7 +91,8 @@ public enum MyTimeCSV {
     }
 
     /// Strict: collects every problem and throws them together. Blank lines are skipped. The
-    /// `duration` column is ignored.
+    /// `duration` column is read only for rows with no end (into `durationSeconds`), and must
+    /// then be `H:MM:SS`; for other rows it is ignored.
     public static func decode(_ data: Data) throws -> [CSVEntryRow] {
         guard let text = data.utf8TextDroppingBOM else {
             throw MyTimeCSVError(issues: [.init(line: 1, kind: .notUTF8)])
@@ -145,6 +149,14 @@ public enum MyTimeCSV {
             }
             if let start, let end, end < start { issues.append(.init(line: line, kind: .endBeforeStart)) }
 
+            // A running entry's duration says when the file was written, which is when the
+            // entry ends if it is new to the store; otherwise the column is only for people.
+            var durationSeconds: Int?
+            if f[4].isEmpty {
+                durationSeconds = Timestamp.parseClock(f[5])
+                if durationSeconds == nil { issues.append(.init(line: line, kind: .badDuration(f[5]))) }
+            }
+
             let approximate: Bool
             switch f[7].trimmingCharacters(in: .whitespaces).lowercased() {
             case "true": approximate = true
@@ -158,7 +170,7 @@ public enum MyTimeCSV {
             rows.append(CSVEntryRow(line: line, id: id, typeName: typeName,
                                     parentName: parentText.isEmpty ? nil : parentText,
                                     start: start.wholeSeconds, end: end?.wholeSeconds,
-                                    comment: f[6], approximate: approximate))
+                                    comment: f[6], approximate: approximate, durationSeconds: durationSeconds))
         }
         if !issues.isEmpty { throw MyTimeCSVError(issues: issues) }
         return rows

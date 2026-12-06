@@ -25,6 +25,9 @@ public enum StoreError: Error, Sendable, Hashable {
     /// This exact file (by SHA-256) was imported before.
     case fileAlreadyImported(ImportBatch)
     case importBatchNotFound(UUID)
+    /// A CSV row for a new entry has neither an end nor a duration, so there is no way to know
+    /// when it ended. Only rows built by hand can lack both; `MyTimeCSV.decode` never returns one.
+    case missingDuration
     /// A CSV row could not be applied. `line` is the row's line in the file.
     indirect case csvRow(line: Int, StoreError)
     /// The database was written by a newer version of MyTime.

@@ -208,6 +208,25 @@ import Testing
         let tagged = try SQLiteConnection(location: .inMemory)
         try tagged.setApplicationID(42)
         #expect(throws: StoreError.notAMyTimeDatabase) { try Schema.migrate(tagged) }
+
+        // Someone else's versioned database is not "too new" and is not taken for ours either.
+        for version in [1, Schema.currentVersion + 1] {
+            let versioned = try SQLiteConnection(location: .inMemory)
+            try versioned.execute("CREATE TABLE notes (body TEXT)")
+            try versioned.setUserVersion(version)
+            #expect(throws: StoreError.notAMyTimeDatabase) { try Schema.migrate(versioned) }
+        }
+    }
+
+    @Test func aFailingMigrationStepLeavesTheDatabaseAsItWas() throws {
+        let db = try SQLiteConnection(location: .inMemory)
+        // A table named like one of ours makes the first step fail halfway through.
+        try db.execute("PRAGMA application_id = \(Schema.applicationID)")
+        try db.execute("CREATE TABLE entry (x)")
+        #expect(throws: SQLiteError.self) { try Schema.migrate(db) }
+        #expect(try db.userVersion == 0)
+        #expect(try db.query("SELECT name FROM sqlite_schema ORDER BY name") { $0.text(0) } == ["entry"])
+        #expect(!db.isInTransaction)
     }
 
     @Test func migratingTwiceIsANoOp() throws {

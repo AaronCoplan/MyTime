@@ -10,13 +10,16 @@ public struct CSVEntryRow: Hashable, Sendable {
     /// `nil` when the type is top level.
     public var parentName: String?
     public var start: Date
-    /// `nil` for a running entry.
+    /// `nil` for an entry that was running when the file was written.
     public var end: Date?
     public var comment: String
     public var approximate: Bool
+    /// The `duration` column in seconds, read only for a row with no end: how long the entry had
+    /// run when the file was written. A new entry is imported as ending then. `nil` otherwise.
+    public var durationSeconds: Int?
 
     public init(line: Int, id: UUID?, typeName: String, parentName: String?, start: Date, end: Date?,
-                comment: String, approximate: Bool) {
+                comment: String, approximate: Bool, durationSeconds: Int? = nil) {
         self.line = line
         self.id = id
         self.typeName = typeName
@@ -25,6 +28,7 @@ public struct CSVEntryRow: Hashable, Sendable {
         self.end = end
         self.comment = comment
         self.approximate = approximate
+        self.durationSeconds = durationSeconds
     }
 }
 

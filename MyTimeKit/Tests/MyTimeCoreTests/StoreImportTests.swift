@@ -115,9 +115,9 @@ private func makeImport(sha: String = "a1b2", _ entries: [(String, Int, Int)]) -
 
 @Suite struct StoreCSVImportTests {
     private func row(_ line: Int, id: UUID? = nil, _ type: String, parent: String? = nil, _ start: Int, _ end: Int?,
-                     comment: String = "", approximate: Bool = false) -> CSVEntryRow {
+                     comment: String = "", approximate: Bool = false, duration: Int? = nil) -> CSVEntryRow {
         CSVEntryRow(line: line, id: id, typeName: type, parentName: parent, start: t(start), end: end.map(t),
-                    comment: comment, approximate: approximate)
+                    comment: comment, approximate: approximate, durationSeconds: duration)
     }
 
     @Test func insertUpdateAndUnchangedCounts() async throws {
@@ -131,7 +131,7 @@ private func makeImport(sha: String = "a1b2", _ entries: [(String, Int, Int)]) -
             row(2, id: same.id, "WORK", parent: "Ignored", 0, 10, comment: "same"),
             row(3, id: edited.id, "Work", 20, 30, comment: "new"),
             row(4, id: knownNewID, "Coding", parent: "Dev", 40, 50),
-            row(5, "Coding", 60, nil, approximate: true),
+            row(5, "Coding", 60, nil, approximate: true, duration: 30),
             row(6, "Work", 70, 80),
         ]
         var changes = store.changes().makeAsyncIterator()
@@ -155,7 +155,10 @@ private func makeImport(sha: String = "a1b2", _ entries: [(String, Int, Int)]) -
         #expect(try await store.entry(id: edited.id)?.comment == "new")
         let inserted = try #require(try await store.entry(id: knownNewID))
         #expect(inserted.typeID == coding.id && inserted.end == t(50) && inserted.importBatchID == nil)
-        #expect(try await store.runningEntries().map(\.approximate) == [true])
+        // A row that was running when written arrives ended at start + duration: no timer starts.
+        #expect(try await store.runningEntries().isEmpty)
+        let wasRunning = try #require(try await store.allEntries().first { $0.start == t(60) })
+        #expect(wasRunning.end == t(90) && wasRunning.approximate)
 
         let again = try await store.applyCSVImport(Array(rows.prefix(3)))
         #expect(again == CSVImportOutcome(newEntries: 0, updatedEntries: 0, unchangedEntries: 3, newTypeNames: []))
@@ -164,18 +167,149 @@ private func makeImport(sha: String = "a1b2", _ entries: [(String, Int, Int)]) -
     @Test func rowProblemsNameTheLineAndRollBackEverything() async throws {
         let store = try Store(location: .inMemory)
         let work = try await store.createType(name: "Work", parentID: nil, colorHex: nil)
-        let coding = try await store.createType(name: "Coding", parentID: work.id, colorHex: nil)
+        _ = try await store.createType(name: "Coding", parentID: work.id, colorHex: nil)
 
         await #expect(throws: StoreError.csvRow(line: 3, .wouldNestMoreThanOneLevel)) {
             try await store.applyCSVImport([row(2, "New", 0, 10), row(3, "Swift", parent: "coding", 0, 10)])
         }
-        await #expect(throws: StoreError.csvRow(line: 7, .typeAlreadyRunning(coding.id))) {
-            try await store.previewCSVImport([row(6, "Coding", 0, nil), row(7, "Coding", 5, nil)])
+        await #expect(throws: StoreError.csvRow(line: 6, .missingDuration)) {
+            try await store.previewCSVImport([row(6, "Coding", 0, nil)])
+        }
+        await #expect(throws: StoreError.csvRow(line: 7, .endBeforeStart)) {
+            try await store.applyCSVImport([row(6, "Coding", 0, 5), row(7, "Coding", 5, 4)])
         }
         await #expect(throws: StoreError.csvRow(line: 2, .wouldNestMoreThanOneLevel)) {
             try await store.applyCSVImport([row(2, "Loop", parent: "loop", 0, 10)])
         }
         #expect(try await store.allTypes().count == 2)
         #expect(try await store.allEntries().isEmpty)
+    }
+
+    // MARK: Rows that were running when the file was written
+
+    private func export(_ store: Store, now: Int) async throws -> [CSVEntryRow] {
+        let text = MyTimeCSV.encode(entries: try await store.allEntries(), types: try await store.allTypes(),
+                                    timeZone: .gmt, now: t(now))
+        return try MyTimeCSV.decode(Data(text.utf8))
+    }
+
+    /// Preview and apply must agree on counts and on errors.
+    private func previewThenApply(_ store: Store, _ rows: [CSVEntryRow]) async throws -> CSVImportOutcome {
+        let preview = try await store.previewCSVImport(rows)
+        let applied = try await store.applyCSVImport(rows)
+        #expect(preview == applied)
+        return applied
+    }
+
+    @Test func aStaleExportDoesNotReopenAStoppedEntry() async throws {
+        let store = try Store(location: .inMemory)
+        let home = try await store.createType(name: "Home", parentID: nil, colorHex: nil)
+        try await store.startTimer(typeID: home.id, at: t(0), exclusive: false)
+        let rows = try await export(store, now: 100)
+        try await store.stopTimer(typeID: home.id, at: t(3600))
+
+        #expect(try await previewThenApply(store, rows) == CSVImportOutcome(unchangedEntries: 1))
+        #expect(try await store.runningEntries().isEmpty)
+        #expect(try await store.allEntries().map(\.end) == [t(3600)])
+    }
+
+    @Test func aRunningRowKeepsTheStoredEndAndStillUpdatesTheRest() async throws {
+        let store = try Store(location: .inMemory)
+        let home = try await store.createType(name: "Home", parentID: nil, colorHex: nil)
+        try await store.startTimer(typeID: home.id, at: t(0), exclusive: false)
+        var rows = try await export(store, now: 100)
+        rows[0].comment = "edited"
+
+        // Still running here: it keeps running.
+        #expect(try await previewThenApply(store, rows) == CSVImportOutcome(updatedEntries: 1))
+        #expect(try await store.runningEntries().map(\.comment) == ["edited"])
+
+        // Stopped here since: it stays stopped where it was stopped.
+        try await store.stopTimer(typeID: home.id, at: t(500))
+        rows[0].comment = "again"
+        #expect(try await previewThenApply(store, rows) == CSVImportOutcome(updatedEntries: 1))
+        #expect(try await store.allEntries().map(\.end) == [t(500)])
+        #expect(try await store.allEntries().map(\.comment) == ["again"])
+    }
+
+    @Test func aNewRunningRowArrivesEndedWhenTheFileWasWritten() async throws {
+        let source = try Store(location: .inMemory)
+        let work = try await source.createType(name: "Work", parentID: nil, colorHex: nil)
+        let coding = try await source.createType(name: "Coding", parentID: work.id, colorHex: nil)
+        try await source.startTimer(typeID: coding.id, at: t(1000), exclusive: false)
+        let rows = try await export(source, now: 1600)
+        #expect(rows.map(\.durationSeconds) == [600, 600])
+
+        let store = try Store(location: .inMemory)
+        #expect(try await previewThenApply(store, rows).newEntries == 2)
+        #expect(try await store.runningEntries().isEmpty)
+        #expect(try await store.allEntries().map(\.end) == [t(1600), t(1600)])
+        try await expectTimerRules(store)
+    }
+
+    @Test func aRowThatEndsARunningEntryEndsItLikeUpdateEntry() async throws {
+        let store = try Store(location: .inMemory)
+        let work = try await store.createType(name: "Work", parentID: nil, colorHex: nil)
+        let coding = try await store.createType(name: "Coding", parentID: work.id, colorHex: nil)
+        let meetings = try await store.createType(name: "Meetings", parentID: work.id, colorHex: nil)
+        try await store.startTimer(typeID: work.id, at: t(0), exclusive: false)
+        try await store.startTimer(typeID: meetings.id, at: t(100), exclusive: false)
+        try await store.startTimer(typeID: coding.id, at: t(300), exclusive: false)
+        let workEntry = try #require(try await store.runningEntries().first { $0.typeID == work.id })
+
+        let rows = [row(2, id: workEntry.id, "Work", 0, 200)]
+        #expect(try await previewThenApply(store, rows) == CSVImportOutcome(updatedEntries: 1))
+        try await expectTimerRules(store)
+        let all = try await store.allEntries()
+        #expect(all.count == 4)
+        #expect(all.first { $0.id == workEntry.id }?.end == t(200))
+        #expect(all.first { $0.typeID == meetings.id }?.end == t(200))
+        let running = Dictionary(uniqueKeysWithValues: try await store.runningEntries().map { ($0.typeID, $0.start) })
+        #expect(running == [work.id: t(300), coding.id: t(300)])
+    }
+
+    @Test func previewAndApplyReportTheSameRunningEntryError() async throws {
+        let store = try Store(location: .inMemory)
+        let home = try await store.createType(name: "Home", parentID: nil, colorHex: nil)
+        let gym = try await store.createType(name: "Gym", parentID: nil, colorHex: nil)
+        try await store.startTimer(typeID: home.id, at: t(0), exclusive: false)
+        try await store.startTimer(typeID: gym.id, at: t(10), exclusive: false)
+        let homeEntry = try #require(try await store.runningEntries().first { $0.typeID == home.id })
+        // Moving the running Home entry onto Gym would make Gym run twice.
+        let rows = [row(2, "Home", 0, 5), row(3, id: homeEntry.id, "Gym", 0, nil)]
+        let expected = StoreError.csvRow(line: 3, .typeAlreadyRunning(gym.id))
+        await #expect(throws: expected) { try await store.previewCSVImport(rows) }
+        await #expect(throws: expected) { try await store.applyCSVImport(rows) }
+        #expect(try await store.allEntries().count == 2)
+    }
+
+    @Test func exportingAndImportingBackChangesNothingAndRebuildsTypesElsewhere() async throws {
+        let store = try Store(location: .inMemory)
+        let work = try await store.createType(name: "Work", parentID: nil, colorHex: nil)
+        let coding = try await store.createType(name: "Coding", parentID: work.id, colorHex: nil)
+        _ = try await store.createEntry(typeID: coding.id, start: t(0), end: t(100), comment: "a,\"b\"\r\nc")
+        try await store.startTimer(typeID: coding.id, at: t(200), exclusive: false)
+        let text = MyTimeCSV.encode(entries: try await store.allEntries(), types: try await store.allTypes(),
+                                    timeZone: TimeZone(identifier: "America/New_York")!, now: t(300))
+        let rows = try MyTimeCSV.decode(Data(text.utf8))
+        #expect(try await previewThenApply(store, rows) == CSVImportOutcome(unchangedEntries: 3))
+        try await expectTimerRules(store)
+
+        let fresh = try Store(location: .inMemory)
+        #expect(try await previewThenApply(fresh, rows).newEntries == 3)
+        let types = try await fresh.allTypes()
+        #expect(types.first { $0.name == "Coding" }?.parentID == types.first { $0.name == "Work" }?.id)
+        try await expectTimerRules(fresh)
+    }
+
+    @Test func tenThousandRowsImportQuickly() async throws {
+        let store = try Store(location: .inMemory)
+        let work = try await store.createType(name: "Work", parentID: nil, colorHex: nil)
+        try await store.startTimer(typeID: work.id, at: t(0), exclusive: false)
+        let rows = (0..<10_000).map { row($0 + 2, "Type \($0 % 40)", parent: $0 % 2 == 0 ? nil : "Work", $0 * 10, $0 * 10 + 5) }
+        let clock = ContinuousClock()
+        let start = clock.now
+        #expect(try await store.applyCSVImport(rows).newEntries == 10_000)
+        #expect(clock.now - start < .seconds(5))
     }
 }

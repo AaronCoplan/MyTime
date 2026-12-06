@@ -46,8 +46,7 @@ public actor Store {
         }
         do {
             let connection = try SQLiteConnection(location: connectionLocation)
-            try Schema.configure(connection)
-            try Schema.migrate(connection)
+            try Schema.prepare(connection)
             db = connection
         } catch {
             throw Self.storeError(error)

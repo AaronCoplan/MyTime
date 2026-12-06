@@ -40,30 +40,34 @@ public enum BackupRotation {
         return true
     }
 
-    /// Writes today's backup into `directory` unless it already exists, then deletes the oldest
-    /// backups beyond `keep` (at least 1, so today's is never removed). Only regular files whose
-    /// names pass `isBackupFileName` are ever deleted.
+    /// Writes today's backup into `directory` unless it already exists, then keeps today's plus the
+    /// newest `keep - 1` earlier ones and deletes the older rest. Today's backup is never deleted,
+    /// whatever `keep` is. Files dated after today (left by a wrong clock, a time zone change or a
+    /// restored folder) are neither counted nor deleted. Only regular files whose names pass
+    /// `isBackupFileName` are ever deleted.
     @discardableResult
     public static func run(store: Store, directory: URL, keep: Int, now: Date, calendar: Calendar) async throws -> Outcome {
         let fileManager = FileManager.default
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
 
-        let today = directory.appending(path: fileName(for: now, calendar: calendar), directoryHint: .notDirectory)
+        let todayName = fileName(for: now, calendar: calendar)
+        let today = directory.appending(path: todayName, directoryHint: .notDirectory)
         var created: URL?
         if !fileManager.fileExists(atPath: today.path(percentEncoded: false)) {
             try await store.backup(to: today)
             created = today
         }
 
-        let backups = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey])
+        // Names sort by date, so "earlier than today" is a string comparison.
+        let earlier = try fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey])
             .filter { url in
-                isBackupFileName(url.lastPathComponent)
+                isBackupFileName(url.lastPathComponent) && url.lastPathComponent < todayName
                     && (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
             }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
 
-        let excess = max(0, backups.count - max(keep, 1))
-        let doomed = Array(backups.prefix(excess))
+        let excess = max(0, earlier.count - (max(keep, 1) - 1))
+        let doomed = Array(earlier.prefix(excess))
         for url in doomed { try fileManager.removeItem(at: url) }
         return Outcome(created: created, deleted: doomed)
     }
