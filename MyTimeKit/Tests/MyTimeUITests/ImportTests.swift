@@ -152,6 +152,16 @@ private let export = """
         #expect(lines == ["Line 2: invalid id \"nope\"", "Line 3: empty type"])
     }
 
+    @Test func rowProblemsFromTheStoreReadAsSentencesNotCaseNames() {
+        let moved = ImportContent.problemLines(StoreError.csvRow(line: 3, .cannotMoveRunningEntry(UUID())))
+        #expect(moved == ["Line 3: this entry’s timer is still running under another type; stop the timer, then import again"])
+        let missing = ImportContent.problemLines(StoreError.csvRow(line: 4, .missingDuration))
+        #expect(missing == ["Line 4: a row for a running entry needs a duration"])
+        // Cases without wording of their own fall back to the alert's sentence.
+        let other = ImportContent.problemLines(StoreError.csvRow(line: 5, .typeNotFound(UUID())))
+        #expect(other == ["Line 5: That type no longer exists."])
+    }
+
     @Test func storeRefusalsReadAsLineProblems() {
         let lines = ImportContent.problemLines(StoreError.csvRow(line: 12, .endBeforeStart))
         #expect(lines == ["Line 12: end is before start"])

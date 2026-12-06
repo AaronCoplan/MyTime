@@ -71,8 +71,12 @@ enum ImportContent: Sendable {
         case .typeAlreadyRunning: "the type already has a running entry"
         case .endBeforeStart: "end is before start"
         case .csvRow(let line, let reason): "Line \(line): \(describe(reason))"
+        case .missingDuration: "a row for a running entry needs a duration"
+        case .cannotMoveRunningEntry:
+            "this entry’s timer is still running under another type; stop the timer, then import again"
         case .database(let error): String(describing: error)
-        default: String(describing: error)
+        // A sentence rather than the name of the enum case.
+        default: AppAlert.message(for: error)
         }
     }
 
