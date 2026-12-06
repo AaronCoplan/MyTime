@@ -183,6 +183,7 @@ public final class AppActions {
     @ObservationIgnored public var openSettings: () -> Void = {}
     @ObservationIgnored public var closePanel: () -> Void = {}
     @ObservationIgnored public var chooseImportFile: () -> Void = {}
+    @ObservationIgnored public var showDatabaseInFinder: () -> Void = {}
     @ObservationIgnored public var quit: () -> Void = {}
 
     public init() {}

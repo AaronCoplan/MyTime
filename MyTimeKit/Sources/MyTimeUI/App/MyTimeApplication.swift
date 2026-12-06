@@ -83,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         actions.closePanel = { [weak panel] in panel?.close() }
         actions.quit = { NSApp.terminate(nil) }
         actions.chooseImportFile = { [weak self] in self?.chooseImportFile() }
+        actions.showDatabaseInFinder = { NSWorkspace.shared.activateFileViewerSelecting([environment.databaseURL]) }
 
         self.statusItem = statusItem
         self.panel = panel
