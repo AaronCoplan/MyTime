@@ -15,7 +15,8 @@ public struct AppAlert: Identifiable, Equatable, Sendable {
 
     public init(title: String = "That didn’t work", error: any Error) {
         self.title = title
-        self.message = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+        self.message = (error as? StoreError).map(Self.message(for:))
+            ?? (error as? LocalizedError)?.errorDescription ?? String(describing: error)
     }
 }
 
