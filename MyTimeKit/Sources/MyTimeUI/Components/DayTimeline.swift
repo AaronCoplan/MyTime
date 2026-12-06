@@ -53,7 +53,8 @@ public struct DayTimeline: View {
                         .frame(width: totalWidth, alignment: .trailing)
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(lane.name), \(DurationFormat.hoursMinutes(lane.totalSeconds)) today")
+                // No day in the label: History shows past days too, and the heading above names the day.
+                .accessibilityLabel("\(lane.name), \(DurationFormat.hoursMinutes(lane.totalSeconds))")
             }
             axis
         }
