@@ -1,0 +1,226 @@
+import Foundation
+import MyTimeCore
+import Testing
+@testable import MyTimeUI
+
+@MainActor
+@Suite struct ServicesExporterTests {
+    let scratch: ScratchFolder
+    let store: Store
+    let settings: AppSettings
+    let clock = TestClock(Date(timeIntervalSince1970: 1_796_000_000))
+    let access = BookmarkFolderAccess(securityScoped: true)
+    let delay = Duration.milliseconds(80)
+
+    init() async throws {
+        scratch = try ScratchFolder()
+        store = try Store(location: .inMemory)
+        settings = makeTestSettings()
+    }
+
+    private func makeExporter(access: (any ExportFolderAccess)? = nil) -> CSVAutoExporter {
+        let clock = clock
+        return CSVAutoExporter(store: store, settings: settings, folderAccess: access ?? self.access, delay: delay,
+                               timeZone: TimeZone(identifier: "Europe/Berlin")!, clock: { clock.now })
+    }
+
+    private func useFolder(_ folder: URL) throws {
+        settings.autoExportBookmark = try access.makeBookmark(for: folder)
+        settings.autoExportFolderPath = folder.path
+    }
+
+    private func readRows(in folder: URL) throws -> [CSVEntryRow] {
+        try MyTimeCSV.decode(Data(contentsOf: folder.appendingPathComponent(CSVAutoExporter.fileName)))
+    }
+
+    private func seed() async throws -> (work: ActivityType, coding: ActivityType) {
+        let work = try await store.createType(name: "Work", parentID: nil, colorHex: nil)
+        let coding = try await store.createType(name: "Coding", parentID: work.id, colorHex: nil)
+        _ = try await store.createEntry(typeID: work.id, start: clock.now.addingTimeInterval(-7200),
+                                        end: clock.now.addingTimeInterval(-3600), comment: "plain")
+        _ = try await store.createEntry(typeID: coding.id, start: clock.now.addingTimeInterval(-5000),
+                                        end: clock.now.addingTimeInterval(-4000), comment: "a, \"quoted\"\nsecond line")
+        try await store.startTimer(typeID: coding.id, at: clock.now.addingTimeInterval(-600), exclusive: false)
+        return (work, coding)
+    }
+
+    @Test func writesAtStartAndTheFileRoundTrips() async throws {
+        _ = try await seed()
+        let folder = try scratch.folder("Export")
+        try useFolder(folder)
+        settings.autoExportEnabled = true
+
+        let exporter = makeExporter()
+        exporter.start()
+        defer { exporter.stop() }
+        #expect(await eventually { exporter.writeCount == 1 })
+
+        let rows = try readRows(in: folder)
+        let entries = try await store.allEntries()
+        let types = try await store.allTypes()
+        #expect(rows.count == entries.count)
+        for row in rows {
+            let entry = try #require(entries.first { $0.id == row.id })
+            let type = try #require(types.first { $0.id == entry.typeID })
+            #expect(row.typeName == type.name)
+            #expect(row.parentName == type.parentID.flatMap { id in types.first { $0.id == id }?.name })
+            #expect(row.start == entry.start)
+            #expect(row.end == entry.end)
+            #expect(row.comment == entry.comment)
+        }
+        #expect(settings.autoExportLastWritten == clock.now)
+        #expect(settings.autoExportLastError == nil)
+    }
+
+    @Test func aBurstOfChangesIsOneWrite() async throws {
+        let (work, _) = try await seed()
+        let folder = try scratch.folder("Export")
+        try useFolder(folder)
+        settings.autoExportEnabled = true
+        let exporter = makeExporter()
+        exporter.start()
+        defer { exporter.stop() }
+        #expect(await eventually { exporter.writeCount == 1 })
+
+        for minute in 1...6 {
+            let start = clock.now.addingTimeInterval(Double(-20_000 + minute * 120))
+            _ = try await store.createEntry(typeID: work.id, start: start, end: start.addingTimeInterval(60),
+                                            comment: "burst \(minute)")
+        }
+        // Nothing yet: the delay restarts with every change.
+        #expect(exporter.writeCount == 1)
+        #expect(await eventually { exporter.writeCount == 2 })
+        try await Task.sleep(for: delay * 4)
+        #expect(exporter.writeCount == 2)
+        #expect(try readRows(in: folder).filter { $0.comment.hasPrefix("burst") }.count == 6)
+    }
+
+    @Test func turningTheOptionOnWritesRightAway() async throws {
+        _ = try await seed()
+        let folder = try scratch.folder("Export")
+        try useFolder(folder)
+        let exporter = makeExporter()
+        exporter.start()
+        defer { exporter.stop() }
+        try await Task.sleep(for: delay * 2)
+        #expect(exporter.writeCount == 0)
+
+        settings.autoExportEnabled = true
+        #expect(await eventually { exporter.writeCount == 1 })
+        #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent("mytime.csv").path))
+    }
+
+    @Test func pickingAnotherFolderWritesThere() async throws {
+        _ = try await seed()
+        try useFolder(try scratch.folder("First"))
+        settings.autoExportEnabled = true
+        let exporter = makeExporter()
+        exporter.start()
+        defer { exporter.stop() }
+        #expect(await eventually { exporter.writeCount == 1 })
+
+        let second = try scratch.folder("Second")
+        try useFolder(second)
+        #expect(await eventually { exporter.writeCount == 2 })
+        #expect(try readRows(in: second).count == (try await store.allEntries()).count)
+    }
+
+    @Test func disablingStopsWrites() async throws {
+        let (work, _) = try await seed()
+        let folder = try scratch.folder("Export")
+        try useFolder(folder)
+        settings.autoExportEnabled = true
+        let exporter = makeExporter()
+        exporter.start()
+        defer { exporter.stop() }
+        #expect(await eventually { exporter.writeCount == 1 })
+        let written = try await store.allEntries().count
+
+        // A change is waiting out its delay when the option goes off.
+        _ = try await store.createEntry(typeID: work.id, start: clock.now.addingTimeInterval(-30_000),
+                                        end: clock.now.addingTimeInterval(-29_000), comment: "")
+        settings.autoExportEnabled = false
+        _ = try await store.createEntry(typeID: work.id, start: clock.now.addingTimeInterval(-40_000),
+                                        end: clock.now.addingTimeInterval(-39_000), comment: "")
+        await exporter.exportNow()
+        try await Task.sleep(for: delay * 4)
+        #expect(exporter.writeCount == 1)
+        #expect(try readRows(in: folder).count == written)
+    }
+
+    @Test func noFolderMeansNoWrite() async throws {
+        _ = try await seed()
+        settings.autoExportEnabled = true
+        let exporter = makeExporter()
+        exporter.start()
+        defer { exporter.stop() }
+        await exporter.exportNow()
+        #expect(exporter.writeCount == 0)
+        #expect(settings.autoExportLastError == nil)
+    }
+
+    @Test func aFolderThatIsGoneAsksToChooseAgain() async throws {
+        _ = try await seed()
+        let folder = try scratch.folder("Doomed")
+        try useFolder(folder)
+        try FileManager.default.removeItem(at: folder)
+        settings.autoExportEnabled = true
+        let exporter = makeExporter()
+        exporter.start()
+        defer { exporter.stop() }
+
+        #expect(await eventually { settings.autoExportLastError != nil })
+        #expect(settings.autoExportLastError == "Choose the folder again")
+        #expect(settings.autoExportLastWritten == nil)
+        #expect(exporter.writeCount == 0)
+    }
+
+    @Test func garbageBookmarkAsksToChooseAgain() async throws {
+        settings.autoExportBookmark = Data("not a bookmark".utf8)
+        settings.autoExportEnabled = true
+        let exporter = makeExporter()
+        await exporter.exportNow()
+        #expect(settings.autoExportLastError == "Choose the folder again")
+    }
+
+    @Test func aFailingWriteRecordsTheErrorAndASuccessClearsIt() async throws {
+        _ = try await seed()
+        let folder = try scratch.folder("Export")
+        // A directory where the file should go makes the write fail.
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("mytime.csv"),
+                                                withIntermediateDirectories: true)
+        try useFolder(folder)
+        settings.autoExportEnabled = true
+        let exporter = makeExporter()
+        await exporter.exportNow()
+        let message = try #require(settings.autoExportLastError)
+        #expect(!message.isEmpty)
+        #expect(message != "Choose the folder again")
+        #expect(settings.autoExportLastWritten == nil)
+
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("mytime.csv"))
+        await exporter.exportNow()
+        #expect(settings.autoExportLastError == nil)
+        #expect(settings.autoExportLastWritten == clock.now)
+        #expect(exporter.writeCount == 1)
+    }
+
+    @Test func aStaleBookmarkIsReplaced() async throws {
+        _ = try await seed()
+        let folder = try scratch.folder("Export")
+        settings.autoExportBookmark = Data("old".utf8)
+        settings.autoExportEnabled = true
+        let exporter = makeExporter(access: StaleAccess(folder: folder))
+        await exporter.exportNow()
+        #expect(exporter.writeCount == 1)
+        #expect(settings.autoExportBookmark == Data("fresh".utf8))
+    }
+}
+
+/// Resolves any bookmark to `folder` and reports it as stale.
+private struct StaleAccess: ExportFolderAccess {
+    let folder: URL
+    func withFolder<T>(bookmark: Data, _ body: (URL) throws -> T) throws -> (value: T, refreshed: Data?) {
+        (try body(folder), Data("fresh".utf8))
+    }
+}
