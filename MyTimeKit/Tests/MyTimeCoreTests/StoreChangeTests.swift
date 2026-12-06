@@ -19,6 +19,26 @@ import Testing
         }
     }
 
+    /// Moving a running type under an idle parent starts the parent, so the one change names the
+    /// entry table as well as the type table. A move refused by the closing check sends nothing.
+    @Test func aMoveThatStartsTheParentReportsEntriesOnce() async throws {
+        let store = try Store(location: .inMemory)
+        let work = try await store.createType(name: "Work", parentID: nil, colorHex: nil)
+        let old = try await store.createType(name: "Old", parentID: nil, colorHex: nil)
+        let home = try await store.createType(name: "Home", parentID: nil, colorHex: nil)
+        try await store.archiveType(id: old.id, at: t(0))
+        try await store.startTimer(typeID: home.id, at: t(0), exclusive: false)
+        var changes = store.changes().makeAsyncIterator()
+
+        await #expect(throws: StoreError.typeIsArchived(old.id)) {
+            try await store.mergeType(home.id, into: old.id, at: t(10))
+        }
+        try await store.setTypeParent(id: home.id, parentID: work.id)
+        try await store.renameType(id: work.id, to: "Job")
+        #expect(await changes.next() == StoreChange(tables: [.activityType, .entry]))
+        #expect(await changes.next() == StoreChange(tables: [.activityType]))
+    }
+
     @Test func aWriteThatChangesNothingSendsNothing() async throws {
         let store = try Store(location: .inMemory)
         let home = try await store.createType(name: "Home", parentID: nil, colorHex: nil)
