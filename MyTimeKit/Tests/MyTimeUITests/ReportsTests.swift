@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 import MyTimeCore
+import SwiftUI
 import Testing
 @testable import MyTimeUI
 
@@ -91,6 +93,7 @@ private let now = calendar.date(from: DateComponents(year: 2026, month: 12, day:
         #expect(ReportFormat.percent(1, of: 100_000) == "<1%")
         #expect(ReportFormat.percent(0, of: 100) == "0%")
         #expect(ReportFormat.percent(5, of: 0) == "")
+        #expect(ReportFormat.percent(996, of: 1000) == ">99%")
     }
 
     @Test func longestDayNamesTheDayAsPreciselyAsTheRangeNeeds() {
@@ -124,6 +127,10 @@ private let now = calendar.date(from: DateComponents(year: 2026, month: 12, day:
         #expect(ReportFormat.exportFileName(DateInterval(start: date(2026, 11, 30), end: date(2026, 12, 7)), calendar: calendar)
             == "MyTime 2026-11-30 to 2026-12-06.csv")
         #expect(ReportFormat.exportFileName(DateInterval(start: date(2026, 12, 6), end: date(2026, 12, 7)), calendar: calendar)
+            == "MyTime 2026-12-06.csv")
+        var buddhist = Calendar(identifier: .buddhist)
+        buddhist.timeZone = calendar.timeZone
+        #expect(ReportFormat.exportFileName(DateInterval(start: date(2026, 12, 6), end: date(2026, 12, 7)), calendar: buddhist)
             == "MyTime 2026-12-06.csv")
     }
 
@@ -301,5 +308,37 @@ private let now = calendar.date(from: DateComponents(year: 2026, month: 12, day:
         #expect(report.buckets.count == 61)
         #expect(elapsed < .seconds(2))
         print("Report.make with 10,000 entries, all time:", elapsed)
+    }
+}
+
+/// With a live clock the default period must stay put between redraws; an anchor taken from
+/// `now()` on every redraw once made the load task restart forever.
+@MainActor
+@Suite struct ReportsViewLoadTests {
+    final class Counter { var calls = 0 }
+
+    @Test func theDefaultPeriodLoadsOnceAndSettles() async throws {
+        let store = try Store(location: .inMemory)
+        let counter = Counter()
+        let model = AppModel(store: store, calendar: calendar, clock: {
+            counter.calls += 1
+            return Date()
+        })
+        await model.reload()
+        let suite = "ReportsViewLoadTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let view = ReportsView().appEnvironment(model: model, settings: AppSettings(defaults: defaults),
+                                                navigation: Navigation(), actions: AppActions())
+        let window = NSWindow(contentRect: NSRect(x: -30_000, y: -30_000, width: 1000, height: 800),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: view)
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(400))
+        let settled = counter.calls
+        try await Task.sleep(for: .seconds(1))
+        #expect(counter.calls - settled < 20)
     }
 }

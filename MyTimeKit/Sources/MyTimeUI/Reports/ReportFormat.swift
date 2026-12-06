@@ -32,11 +32,13 @@ enum ReportFormat {
         }
     }
 
-    /// "57%", "<1%" for a sliver, and "" when there is nothing to divide by.
+    /// "57%", "<1%" for a sliver, ">99%" for nearly all, and "" when there is nothing to divide by.
     static func percent(_ part: Int, of whole: Int) -> String {
         guard whole > 0 else { return "" }
         let value = Int((Double(part) * 100 / Double(whole)).rounded())
         if value == 0 && part > 0 { return "<1%" }
+        // Rounding must not claim the whole when part of it is missing.
+        if value == 100 && part < whole { return ">99%" }
         return "\(value)%"
     }
 
@@ -85,7 +87,9 @@ enum ReportFormat {
 
     /// "MyTime 2026-11-30 to 2026-12-06.csv", or one date for a single day.
     static func exportFileName(_ interval: DateInterval, calendar: Calendar) -> String {
-        var posix = calendar
+        // File names use Gregorian dates whatever calendar the user reads in.
+        var posix = Calendar(identifier: .gregorian)
+        posix.timeZone = calendar.timeZone
         posix.locale = Locale(identifier: "en_US_POSIX")
         let first = interval.start
         let last = calendar.startOfDay(for: max(first, interval.end.addingTimeInterval(-1)))

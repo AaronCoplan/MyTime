@@ -32,7 +32,10 @@ public struct ReportsView: View {
     public init() {}
 
     private var period: ReportPeriod {
-        chosenPeriod ?? initialPeriod ?? ReportPeriod(range: .week, anchor: model.now())
+        // The anchor must not change from one redraw to the next: it is part of the load task's id,
+        // so a fresh `now()` here would restart the load on every redraw. Midnight still moves it,
+        // because the day change bumps `revision` and redraws.
+        chosenPeriod ?? initialPeriod ?? ReportPeriod(range: .week, anchor: model.calendar.startOfDay(for: model.now()))
     }
 
     public var body: some View {
@@ -106,7 +109,8 @@ public struct ReportsView: View {
 
     private var exportButton: some View {
         Button("Export this range as CSV") { export() }
-            .disabled(loaded?.entries.isEmpty ?? true)
+            // Only once the shown figures are this period's, so the file matches what is on screen.
+            .disabled(loaded.map { $0.period != period || $0.entries.isEmpty } ?? true)
             .fixedSize()
     }
 
@@ -194,7 +198,11 @@ public struct ReportsView: View {
             interval = period.interval(calendar: calendar, now: now, earliest: nil)
             entries = await model.attempt { try await $0.entries(overlapping: interval) }
         }
-        guard let entries, !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return }
+        guard let entries else {
+            loaded = nil
+            return
+        }
         let report = await Self.build(entries: entries, types: types, period: period, interval: interval,
                                       calendar: calendar, now: now)
         guard !Task.isCancelled else { return }
