@@ -93,17 +93,36 @@ import Testing
         #expect(child.end == t(500))
     }
 
-    @Test func childEndIsNeverBeforeItsStart() async throws {
+    /// Deliberately unlike `stopTimer`, which drops a zero-length entry: an edited end never deletes
+    /// a child entry. A child that started before the new end ends there; one that started at or
+    /// after it is a later session and keeps running, and the parent restarts from its start.
+    @Test func endingAParentEarlierKeepsALaterChildSessionAndDeletesNothing() async throws {
+        let meetings = try await store.createType(name: "Meetings", parentID: work.id, colorHex: nil)
         try await store.startTimer(typeID: work.id, at: t(0), exclusive: false)
+        try await store.startTimer(typeID: meetings.id, at: t(100), exclusive: false)
         try await store.startTimer(typeID: coding.id, at: t(300), exclusive: false)
         try await store.startTimer(typeID: home.id, at: t(300), exclusive: false)
         var parent = try #require(try await store.runningEntries().first { $0.typeID == work.id })
         parent.end = t(200)
         try await store.updateEntry(parent)
-        // The child would end at max(300, 200) = its start, zero seconds, so it is removed;
-        // the unrelated Home timer is untouched.
-        #expect(try await store.runningEntries().map(\.typeID) == [home.id])
-        #expect(try await store.allEntries().contains { $0.typeID == coding.id } == false)
+        try await expectTimerRules(store)
+
+        let all = try await store.allEntries()
+        #expect(all.count == 5)
+        #expect(all.first { $0.id == parent.id }?.end == t(200))
+        #expect(all.first { $0.typeID == meetings.id }?.end == t(200))
+        let running = Dictionary(uniqueKeysWithValues: try await store.runningEntries().map { ($0.typeID, $0.start) })
+        #expect(running == [coding.id: t(300), home.id: t(300), work.id: t(300)])
+    }
+
+    @Test func anEndAtAChildsExactStartAlsoKeepsTheChild() async throws {
+        try await store.startTimer(typeID: work.id, at: t(0), exclusive: false)
+        try await store.startTimer(typeID: coding.id, at: t(300), exclusive: false)
+        var parent = try #require(try await store.runningEntries().first { $0.typeID == work.id })
+        parent.end = t(300)
+        try await store.updateEntry(parent)
+        #expect(try await store.allEntries().filter { $0.typeID == coding.id }.map(\.end) == [nil])
+        try await expectTimerRules(store)
     }
 
     @Test func deleteEntry() async throws {

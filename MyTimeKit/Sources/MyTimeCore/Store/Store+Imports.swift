@@ -63,6 +63,8 @@ extension Store {
                     """, [.uuid(batchID)])
             }
             try db.run("DELETE FROM import_batch WHERE id = ?", [.uuid(batchID)])
+            // An imported entry edited into a running parent entry may have just been deleted.
+            try enforceTimerRules()
         }
     }
 
@@ -176,6 +178,8 @@ extension Store {
                                     .text(row.comment), .bool(row.approximate)])
                     outcome.newEntries += 1
                 }
+                // After each row, so a refusal names the row that caused it.
+                try enforceTimerRules()
             } catch let error as StoreError {
                 throw StoreError.csvRow(line: row.line, error)
             } catch let error as SQLiteError {

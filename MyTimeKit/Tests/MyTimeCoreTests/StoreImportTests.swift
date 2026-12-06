@@ -155,7 +155,7 @@ private func makeImport(sha: String = "a1b2", _ entries: [(String, Int, Int)]) -
         #expect(try await store.entry(id: edited.id)?.comment == "new")
         let inserted = try #require(try await store.entry(id: knownNewID))
         #expect(inserted.typeID == coding.id && inserted.end == t(50) && inserted.importBatchID == nil)
-        #expect(try await store.runningEntries().map(\.approximate) == [true])
+        #expect(try await store.runningEntries().filter { $0.typeID == coding.id }.map(\.approximate) == [true])
 
         let again = try await store.applyCSVImport(Array(rows.prefix(3)))
         #expect(again == CSVImportOutcome(newEntries: 0, updatedEntries: 0, unchangedEntries: 3, newTypeNames: []))

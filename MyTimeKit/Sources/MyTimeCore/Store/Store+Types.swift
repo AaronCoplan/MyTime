@@ -41,6 +41,8 @@ extension Store {
             let order = try nextSortOrder(parentID: parentID)
             try db.run("UPDATE activity_type SET parent_id = ?, sort_order = ? WHERE id = ?",
                        [.uuid(parentID), .int(order), .uuid(id)])
+            // A running type moved under an idle parent starts the parent.
+            try enforceTimerRules()
         }
     }
 
@@ -90,7 +92,8 @@ extension Store {
         }
     }
 
-    /// Moves every entry of `source` to `target` and deletes `source`.
+    /// Moves every entry of `source` to `target` and deletes `source`. Refused with
+    /// `typeIsArchived` when that would leave a running entry on an archived target.
     public func mergeType(_ source: UUID, into target: UUID, at: Date) throws {
         try write {
             guard source != target else { throw StoreError.mergeIntoSelf }
@@ -102,6 +105,9 @@ extension Store {
             }
             try db.run("UPDATE entry SET type_id = ? WHERE type_id = ?", [.uuid(target), .uuid(source)])
             try db.run("DELETE FROM activity_type WHERE id = ?", [.uuid(source)])
+            // A running entry moved onto an archived target is refused; onto a child whose parent
+            // is idle, it starts the parent.
+            try enforceTimerRules()
         }
     }
 
