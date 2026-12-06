@@ -117,11 +117,22 @@ extension Store {
         let creating = extraParents + newNames
         let creatingKeys = newKeys.union(extraParents.map(Self.nameKey))
 
+        // Colors go by the order the types were listed in (the file lists the most used first),
+        // not by the order the rows have to be inserted in, so the main types get the first colors.
+        var usedColors = known.values.map(\.colorHex)
+        var colorByKey: [String: String] = [:]
+        for name in creating {
+            let color = TypePalette.nextColor(used: usedColors)
+            usedColors.append(color)
+            colorByKey[Self.nameKey(name)] = color
+        }
+
         // Parents before children, so the schema's checks see the parent row.
         let topLevel = creating.filter { parentByKey[Self.nameKey($0)] == nil }
         let children = creating.filter { parentByKey[Self.nameKey($0)] != nil }
         for name in topLevel {
-            known[Self.nameKey(name)] = try insertType(name: name, parentID: nil, colorHex: nil, batchID: batchID)
+            let key = Self.nameKey(name)
+            known[key] = try insertType(name: name, parentID: nil, colorHex: colorByKey[key], batchID: batchID)
         }
         for name in children {
             let key = Self.nameKey(name)
@@ -131,7 +142,7 @@ extension Store {
                 throw StoreError.wouldNestMoreThanOneLevel
             }
             if parent.isArchived { throw StoreError.typeIsArchived(parent.id) }
-            known[key] = try insertType(name: name, parentID: parent.id, colorHex: nil, batchID: batchID)
+            known[key] = try insertType(name: name, parentID: parent.id, colorHex: colorByKey[key], batchID: batchID)
         }
         return known.mapValues(\.id)
     }

@@ -92,6 +92,30 @@ private func makeImport(sha: String = "a1b2", _ entries: [(String, Int, Int)]) -
         #expect(try await store.importBatches().isEmpty)
     }
 
+    @Test func newTypesTakeColorsInTheOrderTheFileListsThem() async throws {
+        let store = try Store(location: .inMemory)
+        // Listed most used first: Work, then its child, then In House. The child has to be
+        // inserted after both top-level types, but it still gets the second color.
+        let imp = makeImport([
+            ("Work", 0, 10), ("Work", 20, 10), ("Work", 40, 10),
+            ("Coding @ Work", 0, 5), ("Coding @ Work", 20, 5),
+            ("In House", 100, 10),
+        ])
+        #expect(imp.types.map(\.name) == ["Work", "Coding @ Work", "In House"])
+        _ = try await store.applyATimeLoggerImport(imp, parents: ["Coding @ Work": "Work"], at: t(0))
+
+        let colors = Dictionary(uniqueKeysWithValues: try await store.allTypes().map { ($0.name, $0.colorHex) })
+        #expect(colors == ["Work": "#2456C2", "Coding @ Work": "#E8892A", "In House": "#0F8F84"])
+    }
+
+    @Test func importedTypesAvoidColorsAlreadyInUse() async throws {
+        let store = try Store(location: .inMemory)
+        _ = try await store.createType(name: "Reading", parentID: nil, colorHex: "#2456C2")
+        _ = try await store.applyATimeLoggerImport(makeImport([("Work", 0, 10)]), parents: [:], at: t(0))
+        let work = try await store.allTypes().first { $0.name == "Work" }
+        #expect(work?.colorHex == "#E8892A")
+    }
+
     @Test func tenThousandEntriesImportInOneTransaction() async throws {
         let dir = try TemporaryDirectory()
         let store = try Store(location: .file(dir.file("data.sqlite")))

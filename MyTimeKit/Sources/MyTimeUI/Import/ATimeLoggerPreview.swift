@@ -67,16 +67,14 @@ struct ATimeLoggerPreview {
     }
 
     /// The color each row's type has or will get. New types take palette colors in the order the
-    /// store creates them: top-level types first, then children, each in file order.
+    /// file lists them, which is how the store assigns them, whatever the nesting.
     func colors(nesting: Set<String>) -> [String: String] {
         var result: [String: String] = [:]
         var used = existingByKey.values.map(\.colorHex)
         for row in rows where row.placement == .existing {
             result[row.name] = existingByKey[Self.key(row.name)]?.colorHex
         }
-        let parents = parents(nesting: nesting)
-        let created = rows.filter { $0.placement != .existing }
-        for row in created.filter({ parents[$0.name] == nil }) + created.filter({ parents[$0.name] != nil }) {
+        for row in rows where row.placement != .existing {
             let color = TypePalette.nextColor(used: used)
             used.append(color)
             result[row.name] = color
