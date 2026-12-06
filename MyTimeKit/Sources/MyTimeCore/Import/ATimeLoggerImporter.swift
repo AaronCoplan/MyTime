@@ -16,6 +16,9 @@ public struct ATimeLoggerImportError: Error, Hashable, Sendable, CustomStringCon
             /// `column` is `From` or `To`.
             case badDate(column: String, value: String)
             case toBeforeFrom
+            /// A row shaped like an entry after the separator line or summary block, where
+            /// entries have ended.
+            case entryAfterEnd
         }
 
         /// 1-based line in the file.
@@ -38,6 +41,7 @@ public struct ATimeLoggerImportError: Error, Hashable, Sendable, CustomStringCon
             case let .badDuration(value): "invalid duration \"\(value)\""
             case let .badDate(column, value): "invalid \(column) date \"\(value)\""
             case .toBeforeFrom: "To date is before From date"
+            case .entryAfterEnd: "entry after the end of the entries"
             }
             return "Line \(line): \(what)"
         }
@@ -138,8 +142,10 @@ public enum ATimeLoggerImporter {
         var comment: String
     }
 
-    /// The entry rows in file order. Reading stops at the first empty row (aTimeLogger writes a
-    /// line that is just `,`) or at the summary block's own header, whichever comes first.
+    /// The entry rows in file order. Blank lines are skipped wherever they are. The entries end at
+    /// the first row of two or more empty fields (aTimeLogger writes a line that is just `,`) or at
+    /// the summary block's own header, whichever comes first; a row after that which still looks
+    /// like an entry is an error.
     static func readEntries(_ text: String) throws -> [SourceEntry] {
         let records: [CSV.Record]
         do {
@@ -147,20 +153,34 @@ public enum ATimeLoggerImporter {
         } catch let error as CSVError {
             throw ATimeLoggerImportError(issues: [.init(line: error.line, kind: .malformedCSV(error.kind))])
         }
-        guard let header = records.first,
+        let rows = records.drop { $0.fields == [""] }
+        guard let header = rows.first,
               header.fields.count >= 4,
               header.fields.prefix(4).map({ $0.trimmingCharacters(in: .whitespaces).lowercased() }) == requiredColumns
         else {
-            throw ATimeLoggerImportError(issues: [.init(line: records.first?.line ?? 1, kind: .wrongHeader)])
+            throw ATimeLoggerImportError(issues: [.init(line: rows.first?.line ?? 1, kind: .wrongHeader)])
         }
 
         var issues: [ATimeLoggerImportError.Issue] = []
         var entries: [SourceEntry] = []
-        for record in records.dropFirst() {
+        var ended = false
+        for record in rows.dropFirst() {
             let line = record.line
+            if record.fields == [""] { continue }
             let f = record.fields.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            if f.allSatisfy(\.isEmpty) { break }
-            if f.count >= 3, f.prefix(3).map({ $0.lowercased() }) == ["activity type", "duration", "percent"] { break }
+            if ended {
+                // The summary rows have two or three fields. Anything shaped like an entry after
+                // the end would otherwise be dropped without a word.
+                if f.count >= 4, parseDuration(f[1]) != nil, parseDay(f[2]) != nil, parseDay(f[3]) != nil {
+                    issues.append(.init(line: line, kind: .entryAfterEnd))
+                }
+                continue
+            }
+            if f.allSatisfy(\.isEmpty)
+                || (f.count >= 3 && f.prefix(3).map({ $0.lowercased() }) == ["activity type", "duration", "percent"]) {
+                ended = true
+                continue
+            }
             guard f.count >= 4 else {
                 issues.append(.init(line: line, kind: .missingColumns(found: f.count)))
                 continue
