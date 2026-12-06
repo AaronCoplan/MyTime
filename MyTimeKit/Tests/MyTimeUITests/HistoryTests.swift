@@ -1,5 +1,7 @@
+import AppKit
 import Foundation
 import MyTimeCore
+import SwiftUI
 import Testing
 @testable import MyTimeUI
 
@@ -340,5 +342,60 @@ private func plain(_ text: String) -> String {
         let widths = HistoryColumns.widths(for: 300)
         #expect(widths[0] == HistoryColumns.typeMinimum)
         #expect(widths[4] == HistoryColumns.commentMinimum)
+    }
+}
+
+/// The screen in a real (off-screen) window, because the failure these tests guard against only
+/// happens when SwiftUI updates live views.
+@MainActor
+@Suite struct HistoryHostedViewTests {
+    private func host(_ view: some View) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: -30_000, y: -30_000, width: 1100, height: 800),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: view)
+        window.orderFrontRegardless()
+        return window
+    }
+
+    /// Saving, cancelling and deleting all close the editor by clearing the draft. The editor view
+    /// is asked for its draft once more on the way out, which crashed the app when the binding
+    /// force-unwrapped it.
+    @Test func closingTheEditorDoesNotCrash() async throws {
+        let store = try Store(location: .inMemory)
+        let work = try await store.createType(name: "Work", parentID: nil, colorHex: nil)
+        let now = Date()
+        let entry = try await store.createEntry(typeID: work.id, start: now.addingTimeInterval(-7200),
+                                                end: now.addingTimeInterval(-3600), comment: "")
+        let model = AppModel(store: store)
+        await model.reload()
+        let suite = "HistoryHostedViewTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let state = HistoryScreenState()
+        let view = HistoryView()
+            .environment(\.historyScreenState, state)
+            .appEnvironment(model: model, settings: AppSettings(defaults: defaults),
+                            navigation: Navigation(), actions: AppActions())
+        let window = host(view)
+        defer { window.orderOut(nil) }
+        try await Task.sleep(for: .milliseconds(400))
+
+        // An existing entry's editor, inline under its row.
+        state.editor = .editing(entry, now: now)
+        try await Task.sleep(for: .milliseconds(300))
+        state.editor?.comment = "edited"
+        try await Task.sleep(for: .milliseconds(100))
+        state.editor = nil
+        try await Task.sleep(for: .milliseconds(300))
+
+        // The new-entry editor, above the list.
+        let week = HistoryWeek(calendar: model.calendar).week(containing: now)
+        state.editor = .new(typeID: work.id, week: week, calendar: model.calendar, now: now)
+        try await Task.sleep(for: .milliseconds(300))
+        state.editor = nil
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(state.editor == nil)
     }
 }

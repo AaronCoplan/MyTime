@@ -89,8 +89,7 @@ struct HistoryDaySection: View {
     }
 
     @ViewBuilder private var editor: some View {
-        @Bindable var state = state
-        if let draft = Binding($state.editor) {
+        if let draft = state.editorBinding {
             HistoryEntryEditor(draft: draft, isSaving: state.isSaving,
                                onSave: onSave,
                                onCancel: { state.editor = nil },

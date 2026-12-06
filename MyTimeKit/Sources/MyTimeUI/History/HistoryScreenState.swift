@@ -14,6 +14,19 @@ final class HistoryScreenState {
         didSet { if filter != oldValue { editor = nil } }
     }
     var editor: EntryDraft?
+
+    /// The open editor's draft, for the editor view to read and write; nil when no editor is open.
+    /// SwiftUI asks a view for its bindings once more while removing it, so this must still answer
+    /// after the draft is cleared (on save, cancel and delete): it then returns the last draft and
+    /// drops writes. `Binding($state.editor)` force-unwraps at that moment and crashed the app.
+    var editorBinding: Binding<EntryDraft>? {
+        guard let current = editor else { return nil }
+        return Binding(
+            get: { [weak self] in self?.editor ?? current },
+            set: { [weak self] draft in
+                if self?.editor != nil { self?.editor = draft }
+            })
+    }
     /// A save or delete is in flight; the editor's buttons wait for it.
     private(set) var isSaving = false
     var isWeekPickerShown = false

@@ -61,8 +61,7 @@ public struct HistoryView: View {
     }
 
     @ViewBuilder private var newEntryEditor: some View {
-        @Bindable var state = state
-        if let draft = Binding($state.editor) {
+        if let draft = state.editorBinding {
             VStack(alignment: .leading, spacing: 10) {
                 Text("New entry")
                     .font(.system(size: 16, weight: .semibold))
