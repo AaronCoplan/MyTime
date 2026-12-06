@@ -159,9 +159,7 @@ public struct SettingsView: View {
                         .accessibilityLabel("Choose folder for the CSV copy")
                 }
                 SettingsRow("Daily database backup") {
-                    if let last = settings.lastBackup {
-                        Text("Last backup \(format.moment(last, now: now))")
-                    }
+                    backupDetail(format: format, now: now)
                 } accessory: {
                     @Bindable var settings = settings
                     Picker("Daily database backup", selection: $settings.backupKeepCount) {
@@ -206,6 +204,25 @@ public struct SettingsView: View {
             }
         } else {
             Text("No folder chosen")
+        }
+    }
+
+    @ViewBuilder
+    private func backupDetail(format: SettingsFormat, now: Date) -> some View {
+        let last = settings.lastBackup.map { "Last backup \(format.moment($0, now: now))" }
+        if let error = settings.backupLastError {
+            // The whole message: some say what to move or rename, and a cut would hide it.
+            Group {
+                if let last {
+                    Text("\(last) · \(Text(error).foregroundStyle(Theme.destructive))")
+                } else {
+                    Text(error).foregroundStyle(Theme.destructive)
+                }
+            }
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
+        } else if let last {
+            Text(last)
         }
     }
 

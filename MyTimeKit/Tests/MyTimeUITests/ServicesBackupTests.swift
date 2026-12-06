@@ -71,8 +71,8 @@ import Testing
 
     @Test func runsAtStartAndThenEveryInterval() async throws {
         let scheduler = makeScheduler(interval: .milliseconds(30))
+        // No stop: the loop ends by itself once the scheduler is released at the end of the test.
         scheduler.start()
-        defer { scheduler.stop() }
         #expect(await eventually { (try? backupNames().count) == 1 && settings.lastBackup == clock.now })
         #expect(settings.lastBackup == clock.now)
 
@@ -82,13 +82,42 @@ import Testing
         #expect(settings.lastBackup == clock.now)
     }
 
-    @Test func aFailureIsRecordedWithoutABackupTime() async throws {
+    @Test func aFailureIsShownInSettingsUntilABackupSucceeds() async throws {
         // A file where the folder should be.
         try Data().write(to: directory)
         let scheduler = makeScheduler()
         let outcome = await scheduler.runOnce()
         #expect(outcome == nil)
-        #expect(scheduler.lastError != nil)
+        #expect(settings.backupLastError != nil)
         #expect(settings.lastBackup == nil)
+
+        try FileManager.default.removeItem(at: directory)
+        #expect(await scheduler.runOnce() != nil)
+        #expect(settings.backupLastError == nil)
+        #expect(settings.lastBackup == clock.now)
+    }
+
+    @Test func aFailureThatExplainsItselfIsShownInItsOwnWords() async throws {
+        // A folder with today's backup name.
+        try FileManager.default.createDirectory(at: directory.appendingPathComponent("mytime-2026-12-06.sqlite"),
+                                                withIntermediateDirectories: true)
+        await makeScheduler().runOnce()
+        #expect(settings.backupLastError == BackupRotation.Failure.nameTakenByNonFile(
+            directory.appendingPathComponent("mytime-2026-12-06.sqlite")).errorDescription)
+    }
+
+    @Test func leftoverPartialCopiesAreClearedAtStart() async throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let leftovers = [".mytime-2026-12-05.sqlite.\(UUID().uuidString).partial",
+                         ".mytime-2026-12-05.sqlite.\(UUID().uuidString).partial-journal"]
+        let kept = ["mytime-2026-12-05.sqlite", ".DS_Store", "notes.partial", ".mytime-notes.txt"]
+        for name in leftovers + kept {
+            try Data("x".utf8).write(to: directory.appendingPathComponent(name))
+        }
+        let scheduler = makeScheduler()
+        scheduler.start()
+        let names = Set(try FileManager.default.contentsOfDirectory(atPath: directory.path))
+        #expect(names.isDisjoint(with: leftovers))
+        #expect(names.isSuperset(of: kept))
     }
 }

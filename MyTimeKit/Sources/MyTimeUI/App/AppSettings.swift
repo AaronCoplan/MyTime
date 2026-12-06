@@ -70,6 +70,8 @@ public final class AppSettings {
 
     public var backupKeepCount: Int { didSet { defaults.set(backupKeepCount, forKey: Key.backupKeepCount) } }
     public var lastBackup: Date? { didSet { defaults.set(lastBackup, forKey: Key.lastBackup) } }
+    /// Why the most recent backup failed; nil once one succeeds.
+    public var backupLastError: String? { didSet { defaults.set(backupLastError, forKey: Key.backupLastError) } }
 
     // Not preferences: the state of the shortcuts in this run, kept here so the shell and the
     // Settings window can share it. Never written to `UserDefaults`.
@@ -97,6 +99,7 @@ public final class AppSettings {
         let keep = defaults.integer(forKey: Key.backupKeepCount)
         backupKeepCount = Self.backupKeepChoices.contains(keep) ? keep : 14
         lastBackup = defaults.object(forKey: Key.lastBackup) as? Date
+        backupLastError = defaults.string(forKey: Key.backupLastError)
     }
 
     private func store(_ hotKey: HotKey?, _ key: String) {
@@ -119,5 +122,6 @@ public final class AppSettings {
         static let autoExportLastError = "autoExportLastError"
         static let backupKeepCount = "backupKeepCount"
         static let lastBackup = "lastBackup"
+        static let backupLastError = "backupLastError"
     }
 }

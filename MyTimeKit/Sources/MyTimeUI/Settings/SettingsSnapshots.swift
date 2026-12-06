@@ -1,5 +1,6 @@
 import Carbon.HIToolbox
 import Foundation
+import MyTimeCore
 import SwiftUI
 
 extension SnapshotCatalog {
@@ -17,6 +18,14 @@ extension SnapshotCatalog {
             SnapshotScreen("settings-export-error", prepare: { context in
                 configured(context)
                 context.settings.autoExportLastError = "Choose the folder again"
+            }) { $0.wrap(SettingsView(recording: nil, opensAtLogin: true)) },
+            // A failed backup and a shortcut another app holds, each said on its own row.
+            SnapshotScreen("settings-backup-error", prepare: { context in
+                configured(context)
+                let name = BackupRotation.fileName(for: context.model.now(), calendar: context.model.calendar)
+                context.settings.backupLastError = BackupRotation.Failure
+                    .nameTakenByNonFile(URL(fileURLWithPath: "/Backups/" + name)).errorDescription
+                context.settings.panelHotKeyRefused = true
             }) { $0.wrap(SettingsView(recording: nil, opensAtLogin: true)) },
             SnapshotScreen("settings-recording", prepare: { context in
                 configured(context)
