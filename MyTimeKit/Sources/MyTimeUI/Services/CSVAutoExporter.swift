@@ -139,6 +139,14 @@ final class CSVAutoExporter {
         }.refreshed
     }
 
+    /// A one-off export to a file the user picked in a save panel.
+    @concurrent
+    nonisolated static func write(entries: [Entry], types: [ActivityType], timeZone: TimeZone, now: Date,
+                                  to url: URL) async throws {
+        let data = Data(MyTimeCSV.encode(entries: entries, types: types, timeZone: timeZone, now: now).utf8)
+        try data.write(to: url, options: .atomic)
+    }
+
     static func message(for error: any Error) -> String {
         (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
     }
