@@ -86,23 +86,57 @@ extension Store {
     /// among its running children. Then refuses the write if an archived type would be running,
     /// including a parent that would have to be started.
     func enforceTimerRules() throws {
-        let orphans = try db.query("""
-            SELECT c.parent_id, min(e.start_at) FROM entry e JOIN activity_type c ON c.id = e.type_id
-            WHERE e.end_at IS NULL AND c.parent_id IS NOT NULL
-              AND NOT EXISTS (SELECT 1 FROM entry p WHERE p.type_id = c.parent_id AND p.end_at IS NULL)
-            GROUP BY c.parent_id
-            """) { (try Self.uuid($0, 0), Self.date($0, 1)) }
-        for (parentID, start) in orphans {
+        for (parentID, start) in try Self.idleParentsOfRunningChildren(db) {
             let parent = try requireType(parentID)
             if parent.isArchived { throw StoreError.typeIsArchived(parentID) }
             try insertEntry(Entry(typeID: parentID, start: start))
         }
-        if let archived = try db.query("""
-            SELECT t.id FROM entry e JOIN activity_type t ON t.id = e.type_id
-            WHERE e.end_at IS NULL AND t.archived_at IS NOT NULL LIMIT 1
-            """, [], { try Self.uuid($0, 0) }).first {
+        if let archived = try Self.archivedRunningTypes(db, limit: 1).first {
             throw StoreError.typeIsArchived(archived)
         }
+    }
+
+    /// Run when a database is opened. Brings a state that no current write can produce, but that
+    /// older versions could leave behind, back within the timer rules, so it cannot make every
+    /// later write fail the closing check. A running child whose parent is idle starts the parent
+    /// at the earliest running child's start, as `enforceTimerRules` does; then any archived type
+    /// with a running entry is unarchived, since ending the entry would mean inventing an end
+    /// time. One transaction; writes nothing at all when the state is already sound.
+    static func repairTimerRules(_ db: SQLiteConnection) throws {
+        guard try !idleParentsOfRunningChildren(db).isEmpty || !archivedRunningTypes(db, limit: 1).isEmpty else {
+            return
+        }
+        _ = try db.immediateTransaction {
+            for (parentID, start) in try idleParentsOfRunningChildren(db) {
+                let entry = Entry(typeID: parentID, start: start)
+                try db.run("INSERT INTO entry (id, type_id, start_at) VALUES (?, ?, ?)",
+                           [.uuid(entry.id), .uuid(entry.typeID), .date(entry.start)])
+            }
+            // A parent started above is unarchived with its child, so no child stays under an
+            // archived parent.
+            for typeID in try archivedRunningTypes(db, limit: nil) {
+                try db.run("UPDATE activity_type SET archived_at = NULL WHERE id = ?", [.uuid(typeID)])
+            }
+        }
+    }
+
+    /// Each parent type with no running entry that has a running child, with the earliest start
+    /// among its running children.
+    static func idleParentsOfRunningChildren(_ db: SQLiteConnection) throws -> [(UUID, Date)] {
+        try db.query("""
+            SELECT c.parent_id, min(e.start_at) FROM entry e JOIN activity_type c ON c.id = e.type_id
+            WHERE e.end_at IS NULL AND c.parent_id IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM entry p WHERE p.type_id = c.parent_id AND p.end_at IS NULL)
+            GROUP BY c.parent_id
+            """) { (try uuid($0, 0), date($0, 1)) }
+    }
+
+    /// Archived types that have a running entry.
+    static func archivedRunningTypes(_ db: SQLiteConnection, limit: Int?) throws -> [UUID] {
+        try db.query("""
+            SELECT DISTINCT t.id FROM entry e JOIN activity_type t ON t.id = e.type_id
+            WHERE e.end_at IS NULL AND t.archived_at IS NOT NULL LIMIT ?
+            """, [.int(limit ?? -1)]) { try uuid($0, 0) }
     }
 
     /// Ends a running entry no earlier than its start; one that would last zero seconds is deleted.

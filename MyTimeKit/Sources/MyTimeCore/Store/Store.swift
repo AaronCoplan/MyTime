@@ -47,6 +47,7 @@ public actor Store {
         do {
             let connection = try SQLiteConnection(location: connectionLocation)
             try Schema.prepare(connection)
+            try Self.repairTimerRules(connection)
             db = connection
         } catch {
             throw Self.storeError(error)
