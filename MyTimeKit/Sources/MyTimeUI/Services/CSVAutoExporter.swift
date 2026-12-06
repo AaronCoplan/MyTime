@@ -13,7 +13,8 @@ final class CSVAutoExporter {
     private let settings: AppSettings
     private let folderAccess: any ExportFolderAccess
     private let delay: Duration
-    private let timeZone: TimeZone
+    /// Nil means the Mac's time zone at the moment of each export.
+    private let timeZone: TimeZone?
     private let clock: @MainActor () -> Date
 
     private var changesTask: Task<Void, Never>?
@@ -23,11 +24,12 @@ final class CSVAutoExporter {
     private var lastExport: Task<Void, Never>?
     private var seenEnabled = false
     private var seenBookmark: Data?
+    private var isRunning = false
     /// Files written so far.
     private(set) var writeCount = 0
 
     init(store: Store, settings: AppSettings, folderAccess: any ExportFolderAccess, delay: Duration,
-         timeZone: TimeZone = .current, clock: @escaping @MainActor () -> Date) {
+         timeZone: TimeZone? = nil, clock: @escaping @MainActor () -> Date) {
         self.store = store
         self.settings = settings
         self.folderAccess = folderAccess
@@ -37,7 +39,8 @@ final class CSVAutoExporter {
     }
 
     func start() {
-        guard changesTask == nil else { return }
+        guard !isRunning else { return }
+        isRunning = true
         seenEnabled = settings.autoExportEnabled
         seenBookmark = settings.autoExportBookmark
         observeSettings()
@@ -53,6 +56,7 @@ final class CSVAutoExporter {
     }
 
     func stop() {
+        isRunning = false
         changesTask?.cancel()
         changesTask = nil
         pending?.cancel()
@@ -92,6 +96,7 @@ final class CSVAutoExporter {
     }
 
     private func settingsDidChange() {
+        guard isRunning else { return }
         observeSettings()
         let enabled = settings.autoExportEnabled
         let bookmark = settings.autoExportBookmark
@@ -112,14 +117,18 @@ final class CSVAutoExporter {
         guard settings.autoExportEnabled, let bookmark = settings.autoExportBookmark else { return }
         let now = clock()
         do {
-            let entries = try await store.allEntries()
-            let types = try await store.allTypes()
-            let refreshed = try await Self.write(entries: entries, types: types, timeZone: timeZone, now: now,
-                                                 bookmark: bookmark, access: folderAccess)
+            let (entries, types) = try await Self.snapshot(of: store)
+            let result = try await Self.write(entries: entries, types: types, timeZone: timeZone ?? .current, now: now,
+                                              bookmark: bookmark, access: folderAccess)
             // Only if the user has not picked another folder in the meantime.
-            if let refreshed, settings.autoExportBookmark == bookmark {
-                seenBookmark = refreshed
-                settings.autoExportBookmark = refreshed
+            if settings.autoExportBookmark == bookmark {
+                if let refreshed = result.refreshed {
+                    seenBookmark = refreshed
+                    settings.autoExportBookmark = refreshed
+                }
+                // The folder may have been renamed or moved since it was picked.
+                let path = result.folder.path(percentEncoded: false)
+                if settings.autoExportFolderPath != path { settings.autoExportFolderPath = path }
             }
             settings.autoExportLastWritten = now
             settings.autoExportLastError = nil
@@ -132,11 +141,30 @@ final class CSVAutoExporter {
     /// Encoding thousands of entries and writing the file stays off the main actor.
     @concurrent
     private nonisolated static func write(entries: [Entry], types: [ActivityType], timeZone: TimeZone, now: Date,
-                                          bookmark: Data, access: any ExportFolderAccess) async throws -> Data? {
+                                          bookmark: Data, access: any ExportFolderAccess) async throws
+        -> (folder: URL, refreshed: Data?)
+    {
         let data = Data(MyTimeCSV.encode(entries: entries, types: types, timeZone: timeZone, now: now).utf8)
-        return try access.withFolder(bookmark: bookmark) { folder in
+        let result = try access.withFolder(bookmark: bookmark) { folder in
             try data.write(to: folder.appending(path: fileName, directoryHint: .notDirectory), options: .atomic)
-        }.refreshed
+            return folder
+        }
+        return (result.value, result.refreshed)
+    }
+
+    /// Entries and the types they use, consistent with each other. The store reads them in two
+    /// calls, so a write in between (an import undone, a type merged away) could leave an entry
+    /// whose type is gone, which the CSV would name by its id. Reading entries first means only
+    /// such a deletion can disagree, and reading again then sees the settled state.
+    static func snapshot(of store: Store) async throws -> (entries: [Entry], types: [ActivityType]) {
+        var attempt = 0
+        while true {
+            let entries = try await store.allEntries()
+            let types = try await store.allTypes()
+            let typeIDs = Set(types.map(\.id))
+            attempt += 1
+            if attempt == 3 || entries.allSatisfy({ typeIDs.contains($0.typeID) }) { return (entries, types) }
+        }
     }
 
     /// A one-off export to a file the user picked in a save panel.

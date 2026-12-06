@@ -72,6 +72,7 @@ final class HotKeyRecorder {
 
     private(set) var target: Target?
     @ObservationIgnored private var monitor: Any?
+    @ObservationIgnored private var resignObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var onRecord: ((HotKey) -> Bool)?
 
     init(target: Target? = nil) {
@@ -83,18 +84,31 @@ final class HotKeyRecorder {
         stop()
         self.target = target
         self.onRecord = onRecord
+        // Only keys typed in the window that is recording count; the panel and the main window
+        // keep working, and leaving the window ends the recording.
+        let window = NSApp.keyWindow
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard event.window === window else { return event }
             MainActor.assumeIsolated {
                 self?.handle(event)
             }
-            // Swallow every key while recording, so nothing else reacts to it.
+            // Swallow the key, so nothing else in the window reacts to it.
             return nil
+        }
+        if let window {
+            resignObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didResignKeyNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.stop() }
+            }
         }
     }
 
     func stop() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+        resignObserver = nil
         onRecord = nil
         target = nil
     }

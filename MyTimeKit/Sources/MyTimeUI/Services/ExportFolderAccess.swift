@@ -36,8 +36,11 @@ struct BookmarkFolderAccess: ExportFolderAccess {
         } catch {
             throw ExportFolderUnavailable()
         }
+        // A folder moved to the Trash still resolves, but nobody wants the copy kept up to date there.
+        if folder.pathComponents.contains(where: { $0 == ".Trash" || $0 == ".Trashes" }) { throw ExportFolderUnavailable() }
         let accessing = securityScoped && folder.startAccessingSecurityScopedResource()
         defer { if accessing { folder.stopAccessingSecurityScopedResource() } }
+        if securityScoped && !accessing { throw ExportFolderUnavailable() }
         // A stale bookmark still resolved this time; replacing it keeps the next launch working.
         let refreshed = isStale ? try? makeBookmark(for: folder) : nil
         return (try body(folder), refreshed)

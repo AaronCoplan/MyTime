@@ -192,7 +192,7 @@ public struct SettingsView: View {
     private func folderDetail(format: SettingsFormat, now: Date) -> some View {
         if let path = settings.autoExportFolderPath {
             let shown = SettingsFormat.displayPath(path)
-            if let error = settings.autoExportLastError {
+            if settings.autoExportEnabled, let error = settings.autoExportLastError {
                 Text("\(shown) · \(Text(error).foregroundStyle(Theme.destructive))")
             } else if let written = settings.autoExportLastWritten {
                 Text("\(shown) · last written \(format.moment(written, now: now))")
@@ -247,8 +247,7 @@ public struct SettingsView: View {
         Task {
             defer { isExporting = false }
             do {
-                let entries = try await model.store.allEntries()
-                let types = try await model.store.allTypes()
+                let (entries, types) = try await CSVAutoExporter.snapshot(of: model.store)
                 try await CSVAutoExporter.write(entries: entries, types: types, timeZone: .current, now: now, to: url)
             } catch {
                 alert = AppAlert(title: "The CSV file couldn’t be saved", error: error)

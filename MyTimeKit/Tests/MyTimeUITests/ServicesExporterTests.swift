@@ -10,7 +10,7 @@ import Testing
     let settings: AppSettings
     let clock = TestClock(Date(timeIntervalSince1970: 1_796_000_000))
     let access = BookmarkFolderAccess(securityScoped: true)
-    let delay = Duration.milliseconds(80)
+    let delay = Duration.milliseconds(250)
 
     init() async throws {
         scratch = try ScratchFolder()
@@ -205,15 +205,36 @@ import Testing
         #expect(exporter.writeCount == 1)
     }
 
-    @Test func aStaleBookmarkIsReplaced() async throws {
+    @Test func aStaleBookmarkIsReplacedAndTheNewPathShown() async throws {
         _ = try await seed()
-        let folder = try scratch.folder("Export")
+        let folder = try scratch.folder("Renamed")
         settings.autoExportBookmark = Data("old".utf8)
+        settings.autoExportFolderPath = "/somewhere/Old name"
         settings.autoExportEnabled = true
         let exporter = makeExporter(access: StaleAccess(folder: folder))
         await exporter.exportNow()
         #expect(exporter.writeCount == 1)
         #expect(settings.autoExportBookmark == Data("fresh".utf8))
+        #expect(settings.autoExportFolderPath == folder.path(percentEncoded: false))
+    }
+
+    @Test func aFolderInTheTrashAsksToChooseAgain() async throws {
+        _ = try await seed()
+        let folder = try scratch.folder(".Trash").appendingPathComponent("Export", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try useFolder(folder)
+        settings.autoExportEnabled = true
+        let exporter = makeExporter()
+        await exporter.exportNow()
+        #expect(settings.autoExportLastError == "Choose the folder again")
+        #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("mytime.csv").path))
+    }
+
+    @Test func theSnapshotHasATypeForEveryEntry() async throws {
+        _ = try await seed()
+        let (entries, types) = try await CSVAutoExporter.snapshot(of: store)
+        #expect(entries.count == 4)
+        #expect(entries.allSatisfy { entry in types.contains { $0.id == entry.typeID } })
     }
 }
 

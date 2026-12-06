@@ -61,6 +61,8 @@ public struct ImportSheet: View {
         applyProblems = nil
         applyError = nil
         let loaded = await ImportContent.load(file.url, store: model.store, calendar: model.calendar)
+        // Another file was chosen while this one loaded; its own task fills the sheet.
+        guard !Task.isCancelled else { return }
         if case .aTimeLogger(let parsed, _) = loaded {
             nesting = ATimeLoggerPreview(parsed, existingTypes: model.types).defaultNesting
         }
