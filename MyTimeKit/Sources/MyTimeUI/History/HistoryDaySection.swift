@@ -9,8 +9,8 @@ struct HistoryDaySection: View {
     let entries: [Entry]
     let filter: HistoryFilter
     let state: HistoryScreenState
-    let onSave: (EntryDraft) -> Void
-    let onDelete: (EntryDraft) -> Void
+    let onSave: () -> Void
+    let onDelete: () -> Void
 
     private var text: HistoryWeek { HistoryWeek(calendar: model.calendar) }
 
@@ -92,9 +92,9 @@ struct HistoryDaySection: View {
         @Bindable var state = state
         if let draft = Binding($state.editor) {
             HistoryEntryEditor(draft: draft, isSaving: state.isSaving,
-                               onSave: { onSave(draft.wrappedValue) },
+                               onSave: onSave,
                                onCancel: { state.editor = nil },
-                               onDelete: { onDelete(draft.wrappedValue) })
+                               onDelete: onDelete)
                 // As wide as the visible part of a table that scrolls sideways, so Save stays in view.
                 .containerRelativeFrame(.horizontal, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)

@@ -41,26 +41,28 @@ struct HistoryEntryEditor: View {
                 }
             }
 
-            HStack(spacing: 10) {
-                HistoryTicking(isLive: draft.isRunning, now: model.now) { now in
+            // Ticks for a running entry: its duration grows, and a start just ahead of now becomes valid.
+            HistoryTicking(isLive: draft.isRunning, now: model.now) { now in
+                HStack(spacing: 10) {
                     Text("Duration \(Text(DurationFormat.clock(draft.durationSeconds(now: now))).fontWeight(.bold))")
                         .foregroundStyle(draft.canSave(now: now) ? Theme.bodyText : Theme.destructive)
-                }
-                .font(.system(size: 13))
-                .monospacedDigit()
-                .frame(maxWidth: .infinity, alignment: .leading)
+                        .font(.system(size: 13))
+                        .monospacedDigit()
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
-                if !draft.isNew {
-                    Button("Delete entry", role: .destructive) { isConfirmingDelete = true }
-                        .buttonStyle(HistoryTextButtonStyle(color: Theme.destructive))
-                        .padding(.trailing, 4)
+                    if !draft.isNew {
+                        Button("Delete entry", role: .destructive) { isConfirmingDelete = true }
+                            .buttonStyle(HistoryTextButtonStyle(color: Theme.destructive))
+                            .padding(.trailing, 4)
+                            .disabled(isSaving)
+                    }
+                    Button("Cancel", action: onCancel)
+                        .buttonStyle(HistorySecondaryButtonStyle())
+                        .keyboardShortcut(.cancelAction)
+                    Button("Save", action: onSave)
+                        .buttonStyle(HistoryPrimaryButtonStyle())
+                        .disabled(!draft.canSave(now: now) || isSaving)
                 }
-                Button("Cancel", action: onCancel)
-                    .buttonStyle(HistorySecondaryButtonStyle())
-                    .keyboardShortcut(.cancelAction)
-                Button("Save", action: onSave)
-                    .buttonStyle(HistoryPrimaryButtonStyle())
-                    .disabled(!canSave)
             }
         }
         .padding(HistoryStyle.rowPadding)

@@ -38,8 +38,29 @@ struct EntryDraft: Equatable {
             let clock = calendar.dateComponents([.hour, .minute], from: endNow)
             end = calendar.date(bySettingHour: clock.hour ?? 12, minute: clock.minute ?? 0, second: 0, of: lastDay) ?? lastDay
         }
-        let start = calendar.date(byAdding: .hour, value: -1, to: end) ?? end.addingTimeInterval(-3600)
+        let hourEarlier = calendar.date(byAdding: .hour, value: -1, to: end) ?? end.addingTimeInterval(-3600)
+        // Kept inside the week, so saving the default never sends the screen to the week before.
+        let start = max(hourEarlier, week.start)
         return EntryDraft(target: .new, typeID: typeID, start: start, end: end, comment: "")
+    }
+
+    /// The same edit on top of a fresher copy of the entry (it changed elsewhere while the editor
+    /// was open). Fields the user changed keep their new value; the rest follow the fresh copy. In
+    /// particular a timer stopped meanwhile stays stopped rather than being written back as running.
+    func rebased(onto fresh: Entry) -> EntryDraft {
+        guard let old = original, old.id == fresh.id else { return self }
+        var draft = self
+        draft.target = .existing(fresh)
+        if typeID == old.typeID { draft.typeID = fresh.typeID }
+        if start == old.start { draft.start = fresh.start }
+        if let freshEnd = fresh.end, old.isRunning || end == old.end { draft.end = freshEnd }
+        if comment == old.comment { draft.comment = fresh.comment }
+        return draft
+    }
+
+    /// Whether `other` edits the same thing: the same entry, or both a new one.
+    func hasSameTarget(as other: EntryDraft) -> Bool {
+        original?.id == other.original?.id
     }
 
     // MARK: Editing

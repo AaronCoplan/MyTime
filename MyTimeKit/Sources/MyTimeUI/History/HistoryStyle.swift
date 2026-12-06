@@ -105,6 +105,7 @@ struct HistorySecondaryButtonStyle: ButtonStyle {
 /// A text-only button, such as "Edit" in a row or "Delete entry" in the editor.
 struct HistoryTextButtonStyle: ButtonStyle {
     var color: Color = Theme.accent
+    @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -112,7 +113,7 @@ struct HistoryTextButtonStyle: ButtonStyle {
             .foregroundStyle(color)
             .padding(.horizontal, 6)
             .frame(minHeight: 30)
-            .opacity(configuration.isPressed ? 0.6 : 1)
+            .opacity(configuration.isPressed || !isEnabled ? 0.45 : 1)
             .contentShape(Rectangle())
     }
 }

@@ -44,15 +44,16 @@ enum HistoryGrouping {
             let rows = visible
                 .filter { day.contains($0.start) && $0.start < day.end }
                 .sorted { $0.start != $1.start ? $0.start > $1.start : $0.id.uuidString < $1.id.uuidString }
-            let hasTime = visible.contains { entry in
+            let touching = visible.filter { entry in
                 let span = entry.interval(now: now)
                 return span.start < day.end && span.end > day.start
             }
             let isToday = day.contains(now) && now < day.end
-            anyContent = anyContent || !rows.isEmpty || hasTime
-            guard !rows.isEmpty || hasTime || isToday else { continue }
-            sections.append(HistoryDay(interval: day, isToday: isToday, rows: rows,
-                                       hasApproximate: rows.contains(where: \.approximate)))
+            anyContent = anyContent || !rows.isEmpty || !touching.isEmpty
+            guard !rows.isEmpty || !touching.isEmpty || isToday else { continue }
+            // Counts an approximate entry carried over from the day before, whose time the timeline draws.
+            let hasApproximate = rows.contains(where: \.approximate) || touching.contains(where: \.approximate)
+            sections.append(HistoryDay(interval: day, isToday: isToday, rows: rows, hasApproximate: hasApproximate))
         }
         // An empty week shows its own empty state rather than a lone, empty "Today".
         return anyContent ? sections.reversed() : []
@@ -78,5 +79,26 @@ enum HistoryGrouping {
     static func latestEntryDate(outside week: DateInterval, candidates: [Entry]) -> Date? {
         if let before = candidates.filter({ $0.start < week.start }).map(\.start).max() { return before }
         return candidates.filter { $0.start >= week.end }.map(\.start).min()
+    }
+
+    /// `latestEntryDate` read from the store in widening windows (eight weeks, two years, then
+    /// everything), so an empty week next to other entries never reads the whole history.
+    static func latestEntryDate(in store: Store, outside week: DateInterval, filter: HistoryFilter,
+                                types: [ActivityType]) async throws -> Date? {
+        let byID = Dictionary(types.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let spans: [TimeInterval?] = [8 * 7 * 86_400, 2 * 366 * 86_400, nil]
+        for span in spans {
+            let range = DateInterval(start: span.map { week.start.addingTimeInterval(-$0) } ?? .distantPast, end: week.start)
+            // Entries overlapping the window but starting before it are older than any starting inside
+            // it, so the latest start found here is the latest overall.
+            let found = try await store.entries(overlapping: range).filter { filter.includes($0, types: byID) }
+            if let date = found.filter({ $0.start < week.start }).map(\.start).max() { return date }
+        }
+        for span in spans {
+            let range = DateInterval(start: week.end, end: span.map { week.end.addingTimeInterval($0) } ?? .distantFuture)
+            let found = try await store.entries(overlapping: range).filter { filter.includes($0, types: byID) }
+            if let date = found.filter({ $0.start >= week.end }).map(\.start).min() { return date }
+        }
+        return nil
     }
 }

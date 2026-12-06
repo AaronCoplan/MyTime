@@ -68,7 +68,7 @@ public struct HistoryView: View {
                     .font(.system(size: 16, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 HistoryEntryEditor(draft: draft, isSaving: state.isSaving,
-                                   onSave: { save(draft.wrappedValue) },
+                                   onSave: save,
                                    onCancel: { state.editor = nil },
                                    onDelete: {})
                     .clipShape(RoundedRectangle(cornerRadius: 10))
@@ -94,7 +94,9 @@ public struct HistoryView: View {
 
     // MARK: Actions
 
+    /// Shows the week containing `date`. Staying in the same week keeps an open editor.
     private func goToWeek(containing date: Date) {
+        guard weeks.week(containing: date) != selectedWeek else { return }
         state.editor = nil
         navigation.historyDate = weeks.navigationDate(for: date, now: model.now())
     }
@@ -106,37 +108,22 @@ public struct HistoryView: View {
         state.editor = .new(typeID: typeID, week: selectedWeek, calendar: model.calendar, now: model.now())
     }
 
-    private func save(_ draft: EntryDraft) {
-        guard draft.canSave(now: model.now()), !state.isSaving else { return }
+    private func save() {
         let state = state
-        state.isSaving = true
         Task {
-            defer { state.isSaving = false }
-            let savedStart: Date?
-            if let entry = draft.updatedEntry() {
-                savedStart = await model.attempt { try await $0.updateEntry(entry) }.map { entry.start }
-            } else {
-                let comment = draft.trimmedComment
-                savedStart = await model.attempt {
-                    try await $0.createEntry(typeID: draft.typeID, start: draft.start, end: draft.end, comment: comment)
-                }?.start
-            }
             // A failed write leaves the editor open with the user's values; the alert says why.
-            guard let savedStart, state.editor?.target == draft.target else { return }
-            state.editor = nil
-            if !selectedWeek.contains(savedStart) || savedStart == selectedWeek.end {
+            guard let savedStart = await state.save(model: model) else { return }
+            // An entry moved to another week is shown where it now is.
+            let week = selectedWeek
+            if !(week.start <= savedStart && savedStart < week.end) {
                 goToWeek(containing: savedStart)
             }
         }
     }
 
-    private func delete(_ draft: EntryDraft) {
-        guard let id = draft.original?.id else { return }
+    private func delete() {
         let state = state
-        Task {
-            guard await model.attempt({ try await $0.deleteEntry(id: id) }) != nil else { return }
-            if state.editor?.original?.id == id { state.editor = nil }
-        }
+        Task { await state.deleteEditedEntry(model: model) }
     }
 }
 
@@ -200,7 +187,8 @@ private struct HistoryHeader: View {
                     Image(systemName: "chevron.right").frame(width: 36, height: 34).contentShape(Rectangle())
                 }
                 .accessibilityLabel("Next week")
-                .disabled(weeks.isCurrent(week, now: now))
+                // Nothing is recorded ahead of now, so there is nothing to page forward to.
+                .disabled(week.end > now)
             }
             .buttonStyle(.plain)
             .font(.system(size: 13))
@@ -238,7 +226,7 @@ private struct HistoryHeader: View {
             DatePicker("Week", selection: Binding(get: { week.start }, set: { date in
                 state.isWeekPickerShown = false
                 onGoTo(date)
-            }), displayedComponents: .date)
+            }), in: ...now, displayedComponents: .date)
             .labelsHidden()
             .datePickerStyle(.graphical)
             Button("This week") {
