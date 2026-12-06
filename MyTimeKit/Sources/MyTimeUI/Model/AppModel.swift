@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import MyTimeCore
 import Observation
 
@@ -41,7 +41,7 @@ public final class AppModel {
 
     @ObservationIgnored private let clock: @MainActor () -> Date
     @ObservationIgnored private var observation: Task<Void, Never>?
-    @ObservationIgnored private var dayChangeObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var systemObservers: [any NSObjectProtocol] = []
 
     public init(store: Store, calendar: Calendar = .autoupdatingCurrent,
                 clock: @escaping @MainActor () -> Date = { Date() }) {
@@ -63,11 +63,17 @@ public final class AppModel {
                 await self?.reload()
             }
         }
-        dayChangeObserver = NotificationCenter.default.addObserver(
-            forName: .NSCalendarDayChanged, object: nil, queue: .main
-        ) { [weak self] _ in
+        // The database did not change in these cases, but what "today" and "so far" mean did:
+        // midnight passed, the Mac moved to another time zone, or it woke from sleep.
+        let reload: @Sendable (Notification) -> Void = { [weak self] _ in
             Task { @MainActor in await self?.reload() }
         }
+        systemObservers = [
+            NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main, using: reload),
+            NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main, using: reload),
+            NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil,
+                                                              queue: .main, using: reload),
+        ]
     }
 
     public func reload() async {
