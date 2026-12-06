@@ -33,6 +33,8 @@ extension AppAlert {
             "“\(batch.fileName)” was already imported."
         case .importBatchNotFound:
             "That import no longer exists."
+        case .missingDuration:
+            "A row for a running entry needs a duration."
         case .csvRow(let line, let inner):
             "Line \(line): \(message(for: inner))"
         case .databaseTooNew:
