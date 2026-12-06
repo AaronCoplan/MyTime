@@ -7,10 +7,11 @@ public enum DurationFormat {
         return "\(h):\(twoDigits(m)):\(twoDigits(s))"
     }
 
-    /// "6h 12m", "6h 0m", "47m", and "—" under one minute.
+    /// "6h 12m", "8h 06m", "47m", and "—" under one minute. Minutes are padded once there are
+    /// hours, so a column of totals lines up.
     public static func hoursMinutes(_ seconds: Int) -> String {
         let (h, m, _) = parts(seconds)
-        if h > 0 { return "\(h)h \(m)m" }
+        if h > 0 { return "\(h)h \(twoDigits(m))m" }
         if m > 0 { return "\(m)m" }
         return "—"
     }

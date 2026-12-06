@@ -13,12 +13,12 @@ import Testing
     @Test func hoursMinutes() {
         #expect(DurationFormat.hoursMinutes(6 * 3600 + 12 * 60 + 40) == "6h 12m")
         #expect(DurationFormat.hoursMinutes(47 * 60 + 59) == "47m")
-        #expect(DurationFormat.hoursMinutes(6 * 3600) == "6h 0m")
+        #expect(DurationFormat.hoursMinutes(6 * 3600) == "6h 00m")
         #expect(DurationFormat.hoursMinutes(60) == "1m")
         #expect(DurationFormat.hoursMinutes(59) == "—")
         #expect(DurationFormat.hoursMinutes(0) == "—")
         #expect(DurationFormat.hoursMinutes(-120) == "—")
-        #expect(DurationFormat.hoursMinutes(250 * 3600 + 60) == "250h 1m")
+        #expect(DurationFormat.hoursMinutes(250 * 3600 + 60) == "250h 01m")
     }
 
     @Test func menuBar() {
