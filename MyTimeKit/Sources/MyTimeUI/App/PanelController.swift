@@ -174,19 +174,42 @@ final class PanelController: NSObject, NSWindowDelegate {
         outsideClickMonitor = nil
     }
 
+    /// What a key press in the panel does.
+    enum KeyAction: Equatable {
+        case close
+        /// Toggle the type at this position in `AppModel.displayTypes`; `exclusive` starts it alone.
+        case toggle(index: Int, exclusive: Bool)
+        /// A key the panel handles, held down: the repeats are dropped, quietly.
+        case ignore
+        /// Not the panel's key.
+        case pass
+    }
+
     /// Esc closes; 1 to 9 toggle the type in that position, and with Option start it alone.
+    /// Holding a key does not repeat it, so a held 1 cannot start and stop a timer over and over.
+    nonisolated static func keyAction(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, isRepeat: Bool,
+                                      typeCount: Int) -> KeyAction {
+        let modifiers = modifiers.intersection(.deviceIndependentFlagsMask)
+        if keyCode == UInt16(kVK_Escape) { return isRepeat ? .ignore : .close }
+        guard modifiers.isDisjoint(with: [.command, .control]),
+              let digit = digit(forKeyCode: keyCode), digit >= 1, digit <= typeCount else { return .pass }
+        return isRepeat ? .ignore : .toggle(index: digit - 1, exclusive: modifiers.contains(.option))
+    }
+
     private func handle(_ event: NSEvent) -> Bool {
         guard isShown, event.window === window else { return false }
-        if event.keyCode == UInt16(kVK_Escape) {
-            close()
-            return true
-        }
-        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard modifiers.isDisjoint(with: [.command, .control]),
-              let digit = Self.digit(forKeyCode: event.keyCode), digit >= 1 else { return false }
         let types = model.displayTypes
-        guard digit <= types.count else { return false }
-        model.toggle(types[digit - 1].id, exclusive: modifiers.contains(.option))
+        switch Self.keyAction(keyCode: event.keyCode, modifiers: event.modifierFlags, isRepeat: event.isARepeat,
+                              typeCount: types.count) {
+        case .close:
+            close()
+        case .toggle(let index, let exclusive):
+            model.toggle(types[index].id, exclusive: exclusive)
+        case .ignore:
+            break
+        case .pass:
+            return false
+        }
         return true
     }
 
