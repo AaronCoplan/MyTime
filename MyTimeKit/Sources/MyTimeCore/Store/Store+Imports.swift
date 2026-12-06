@@ -79,7 +79,10 @@ extension Store {
     /// Never starts or restarts a timer. A row with no end (an entry that was running when the
     /// file was written) leaves the stored end of an existing entry exactly as it is; for a new
     /// entry it ends at start plus the row's `durationSeconds`. A row that ends an entry still
-    /// running here is applied as `updateEntry` would apply it.
+    /// running here is applied as `updateEntry` would apply it, except that the linked-timer rule
+    /// is checked once after the last row: a parent is restarted only for a child the file leaves
+    /// running. A row with no end that names another type than an entry still running here is
+    /// refused with `cannotMoveRunningEntry`.
     public func applyCSVImport(_ rows: [CSVEntryRow]) throws -> CSVImportOutcome {
         try write { try applyCSVRows(rows) }
     }
@@ -119,9 +122,10 @@ extension Store {
 
         // Colors go by the order the types were listed in (the file lists the most used first),
         // not by the order the rows have to be inserted in, so the main types get the first colors.
+        // Parents named only in `parents` are not in the file and come after its types.
         var usedColors = known.values.map(\.colorHex)
         var colorByKey: [String: String] = [:]
-        for name in creating {
+        for name in newNames + extraParents {
             let color = TypePalette.nextColor(used: usedColors)
             usedColors.append(color)
             colorByKey[Self.nameKey(name)] = color
@@ -189,6 +193,11 @@ extension Store {
                         outcome.unchangedEntries += 1
                         continue
                     }
+                    // A row with no end leaves a timer still running here running; moving it to
+                    // another type would start or stop timers the file says nothing about.
+                    if existing.isRunning, end == nil, existing.typeID != type.id {
+                        throw StoreError.cannotMoveRunningEntry(existing.id)
+                    }
                     var updated = existing
                     updated.typeID = type.id
                     updated.start = start
@@ -202,14 +211,17 @@ extension Store {
                                     .text(row.comment), .bool(row.approximate)])
                     outcome.newEntries += 1
                 }
-                // After each row, so a refusal names the row that caused it.
-                try enforceTimerRules()
             } catch let error as StoreError {
                 throw StoreError.csvRow(line: row.line, error)
             } catch let error as SQLiteError {
                 throw StoreError.csvRow(line: row.line, .database(error))
             }
         }
+        // The file describes a final state, so the linked-timer rule is judged once, after every
+        // row: a parent ended before a running child's start is restarted only if no later row
+        // ends that child. A row cannot make an archived type run (`applyUpdate` refuses it and
+        // new entries never run), so this can only restart parents.
+        try enforceTimerRules()
         return outcome
     }
 

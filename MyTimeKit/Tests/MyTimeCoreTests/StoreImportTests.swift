@@ -116,6 +116,18 @@ private func makeImport(sha: String = "a1b2", _ entries: [(String, Int, Int)]) -
         #expect(work?.colorHex == "#E8892A")
     }
 
+    @Test func parentsNamedOnlyInTheMappingTakeColorsAfterTheFilesTypes() async throws {
+        let store = try Store(location: .inMemory)
+        // "Dev" is in neither the file nor the store; it is created as Coding's parent.
+        let imp = makeImport([("Work", 0, 10), ("Work", 20, 10), ("Coding", 40, 10)])
+        #expect(imp.types.map(\.name) == ["Work", "Coding"])
+        _ = try await store.applyATimeLoggerImport(imp, parents: ["Coding": "Dev"], at: t(0))
+        let types = try await store.allTypes()
+        let colors = Dictionary(uniqueKeysWithValues: types.map { ($0.name, $0.colorHex) })
+        #expect(colors == ["Work": "#2456C2", "Coding": "#E8892A", "Dev": "#0F8F84"])
+        #expect(types.first { $0.name == "Coding" }?.parentID == types.first { $0.name == "Dev" }?.id)
+    }
+
     @Test func tenThousandEntriesImportInOneTransaction() async throws {
         let dir = try TemporaryDirectory()
         let store = try Store(location: .file(dir.file("data.sqlite")))
@@ -292,6 +304,50 @@ private func makeImport(sha: String = "a1b2", _ entries: [(String, Int, Int)]) -
         #expect(running == [work.id: t(300), coding.id: t(300)])
     }
 
+    /// The rule is judged on the state after the last row: a row that ends the parent before its
+    /// running child's start does not restart the parent when a later row ends the child.
+    @Test(arguments: [false, true])
+    func rowsEndingARunningParentAndChildLeaveNothingRunning(childFirst: Bool) async throws {
+        let store = try Store(location: .inMemory)
+        let work = try await store.createType(name: "Work", parentID: nil, colorHex: nil)
+        let coding = try await store.createType(name: "Coding", parentID: work.id, colorHex: nil)
+        try await store.startTimer(typeID: work.id, at: t(0), exclusive: false)
+        try await store.startTimer(typeID: coding.id, at: t(300), exclusive: false)
+        let running = try await store.runningEntries()
+        let workEntry = try #require(running.first { $0.typeID == work.id })
+        let codingEntry = try #require(running.first { $0.typeID == coding.id })
+
+        var rows = [row(2, id: workEntry.id, "Work", 0, 200), row(3, id: codingEntry.id, "Coding", 300, 400)]
+        if childFirst { rows.reverse() }
+        #expect(try await previewThenApply(store, rows) == CSVImportOutcome(updatedEntries: 2))
+        #expect(try await store.runningEntries().isEmpty)
+        let all = try await store.allEntries()
+        #expect(all.map(\.id) == [workEntry.id, codingEntry.id])
+        #expect(all.map(\.end) == [t(200), t(400)])
+        try await expectTimerRules(store)
+    }
+
+    /// A later export of the same timers: the parent was ended early by an edit (so it restarted at
+    /// the child's start) and then everything stopped. Importing it adds that second parent
+    /// session once and leaves nothing running.
+    @Test func aLaterExportWithARestartedParentLeavesNothingRunning() async throws {
+        let store = try Store(location: .inMemory)
+        let work = try await store.createType(name: "Work", parentID: nil, colorHex: nil)
+        let coding = try await store.createType(name: "Coding", parentID: work.id, colorHex: nil)
+        try await store.startTimer(typeID: work.id, at: t(0), exclusive: false)
+        try await store.startTimer(typeID: coding.id, at: t(300), exclusive: false)
+        let running = try await store.runningEntries()
+        let workEntry = try #require(running.first { $0.typeID == work.id })
+        let codingEntry = try #require(running.first { $0.typeID == coding.id })
+        let restartID = UUID()
+
+        let rows = [row(2, id: workEntry.id, "Work", 0, 200), row(3, id: restartID, "Work", 300, 400),
+                    row(4, id: codingEntry.id, "Coding", parent: "Work", 300, 400)]
+        #expect(try await previewThenApply(store, rows) == CSVImportOutcome(newEntries: 1, updatedEntries: 2))
+        #expect(try await store.runningEntries().isEmpty)
+        #expect(Set(try await store.allEntries().map(\.id)) == [workEntry.id, restartID, codingEntry.id])
+    }
+
     @Test func previewAndApplyReportTheSameRunningEntryError() async throws {
         let store = try Store(location: .inMemory)
         let home = try await store.createType(name: "Home", parentID: nil, colorHex: nil)
@@ -299,12 +355,58 @@ private func makeImport(sha: String = "a1b2", _ entries: [(String, Int, Int)]) -
         try await store.startTimer(typeID: home.id, at: t(0), exclusive: false)
         try await store.startTimer(typeID: gym.id, at: t(10), exclusive: false)
         let homeEntry = try #require(try await store.runningEntries().first { $0.typeID == home.id })
-        // Moving the running Home entry onto Gym would make Gym run twice.
+        // Moving the running Home entry onto Gym is refused before it could make Gym run twice.
         let rows = [row(2, "Home", 0, 5), row(3, id: homeEntry.id, "Gym", 0, nil)]
-        let expected = StoreError.csvRow(line: 3, .typeAlreadyRunning(gym.id))
+        let expected = StoreError.csvRow(line: 3, .cannotMoveRunningEntry(homeEntry.id))
         await #expect(throws: expected) { try await store.previewCSVImport(rows) }
         await #expect(throws: expected) { try await store.applyCSVImport(rows) }
         #expect(try await store.allEntries().count == 2)
+    }
+
+    /// An older export read after a rename names the running entry's old type. Moving the timer
+    /// would start the renamed parent again for its still-running child, so the row is refused.
+    @Test func aRowWithNoEndCannotMoveARunningEntryToAnotherType() async throws {
+        let store = try Store(location: .inMemory)
+        let work = try await store.createType(name: "Work", parentID: nil, colorHex: nil)
+        let coding = try await store.createType(name: "Coding", parentID: work.id, colorHex: nil)
+        try await store.startTimer(typeID: coding.id, at: t(0), exclusive: false)
+        let rows = try await export(store, now: 100)
+        try await store.renameType(id: work.id, to: "Job")
+        let workEntry = try #require(try await store.runningEntries().first { $0.typeID == work.id })
+        let line = try #require(rows.first { $0.id == workEntry.id }).line
+        let typesBefore = try await store.allTypes()
+        let entriesBefore = try await store.allEntries()
+
+        let expected = StoreError.csvRow(line: line, .cannotMoveRunningEntry(workEntry.id))
+        await #expect(throws: expected) { try await store.previewCSVImport(rows) }
+        await #expect(throws: expected) { try await store.applyCSVImport(rows) }
+        #expect(try await store.allEntries() == entriesBefore)
+        #expect(Set(try await store.allTypes()) == Set(typesBefore))
+    }
+
+    @Test func aRunningRowOfTheSameTypeStillUpdatesStartCommentAndApproximate() async throws {
+        let store = try Store(location: .inMemory)
+        let home = try await store.createType(name: "Home", parentID: nil, colorHex: nil)
+        try await store.startTimer(typeID: home.id, at: t(0), exclusive: false)
+        let entry = try #require(try await store.runningEntries().first)
+        let rows = [row(2, id: entry.id, "home", 30, nil, comment: "note", approximate: true, duration: 70)]
+        #expect(try await previewThenApply(store, rows) == CSVImportOutcome(updatedEntries: 1))
+        let updated = try #require(try await store.entry(id: entry.id))
+        #expect(updated.typeID == home.id && updated.start == t(30) && updated.end == nil)
+        #expect(updated.comment == "note" && updated.approximate)
+    }
+
+    @Test func aRowWithAnEndEndsAndMovesARunningEntryLikeAnEdit() async throws {
+        let store = try Store(location: .inMemory)
+        let home = try await store.createType(name: "Home", parentID: nil, colorHex: nil)
+        let gym = try await store.createType(name: "Gym", parentID: nil, colorHex: nil)
+        try await store.startTimer(typeID: home.id, at: t(0), exclusive: false)
+        let entry = try #require(try await store.runningEntries().first)
+        let rows = [row(2, id: entry.id, "Gym", 0, 50)]
+        #expect(try await previewThenApply(store, rows) == CSVImportOutcome(updatedEntries: 1))
+        #expect(try await store.runningEntries().isEmpty)
+        let moved = try #require(try await store.entry(id: entry.id))
+        #expect(moved.typeID == gym.id && moved.end == t(50))
     }
 
     @Test func exportingAndImportingBackChangesNothingAndRebuildsTypesElsewhere() async throws {

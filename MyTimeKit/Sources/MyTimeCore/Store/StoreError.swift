@@ -28,6 +28,9 @@ public enum StoreError: Error, Sendable, Hashable {
     /// A CSV row for a new entry has neither an end nor a duration, so there is no way to know
     /// when it ended. Only rows built by hand can lack both; `MyTimeCSV.decode` never returns one.
     case missingDuration
+    /// A CSV row with no end names another type than the entry's, which is still running here.
+    /// Importing never moves a running timer. Carries the entry's id.
+    case cannotMoveRunningEntry(UUID)
     /// A CSV row could not be applied. `line` is the row's line in the file.
     indirect case csvRow(line: Int, StoreError)
     /// The database was written by a newer version of MyTime.
