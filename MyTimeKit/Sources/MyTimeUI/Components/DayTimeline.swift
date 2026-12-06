@@ -78,14 +78,16 @@ public struct DayTimeline: View {
     private var axis: some View {
         GeometryReader { proxy in
             let marks = Self.axisMarks(for: content.window, calendar: calendar)
-            let xs = marks.map { Self.position(of: $0.date, in: content.window) * proxy.size.width }
+            // A plain number, so the alignment guides below do not have to capture the proxy.
+            let barWidth = proxy.size.width
+            let xs = marks.map { Self.position(of: $0.date, in: content.window) * barWidth }
             let font = NSFont.systemFont(ofSize: 10)
             let widths = marks.map { NSAttributedString(string: $0.label, attributes: [.font: font]).size().width }
-            let shown = Set(Self.uncrowdedAxisLabels(xs: xs, widths: widths, barWidth: proxy.size.width))
+            let shown = Set(Self.uncrowdedAxisLabels(xs: xs, widths: widths, barWidth: barWidth))
             ZStack(alignment: .topLeading) {
                 // Pins the stack's leading edge to the bar's; labels are placed by their guides alone,
                 // because guides that differ per label would otherwise shift the whole stack.
-                Color.clear.frame(width: proxy.size.width, height: 0)
+                Color.clear.frame(width: barWidth, height: 0)
                 ForEach(Array(marks.enumerated()), id: \.offset) { index, mark in
                     Text(mark.label)
                         .opacity(shown.contains(index) ? 1 : 0)
@@ -93,7 +95,7 @@ public struct DayTimeline: View {
                         .foregroundStyle(Theme.secondaryText)
                         .fixedSize()
                         .alignmentGuide(.leading) { size in
-                            -Self.axisLabelMinX(x: xs[index], width: size.width, barWidth: proxy.size.width)
+                            -Self.axisLabelMinX(x: xs[index], width: size.width, barWidth: barWidth)
                         }
                 }
             }
