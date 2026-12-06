@@ -2,9 +2,11 @@ import Foundation
 import MyTimeCore
 import Observation
 
-/// Keeps `mytime.csv` in the user's chosen folder up to date. A burst of changes (a timer
-/// started, an entry edited a few times) becomes one write once things have been quiet for
-/// `delay`. It also writes when the option is turned on, when a folder is picked, and at start.
+/// Keeps `mytime.csv` in the user's chosen folder up to date. The first change the file does not
+/// yet contain schedules a write `delay` later, and changes inside that window ride along with
+/// it, so a burst of changes becomes one write and steady activity still gets a write at least
+/// every `delay`. It also writes when the option is turned on, when a folder is picked, at start,
+/// and before the app quits.
 @MainActor
 final class CSVAutoExporter {
     nonisolated static let fileName = "mytime.csv"
@@ -18,7 +20,12 @@ final class CSVAutoExporter {
     private let clock: @MainActor () -> Date
 
     private var changesTask: Task<Void, Never>?
+    /// The scheduled write, from the first unwritten change until it starts writing.
     private var pending: Task<Void, Never>?
+    /// Tells a cancelled scheduled write from the current one.
+    private var pendingGeneration = 0
+    /// Exports started and not yet finished.
+    private var exportsInFlight = 0
     /// The most recent export. Each export waits for the one before it, so an older snapshot of
     /// the data can never land on top of a newer one.
     private var lastExport: Task<Void, Never>?
@@ -55,16 +62,44 @@ final class CSVAutoExporter {
         }
     }
 
-    func stop() {
-        isRunning = false
-        changesTask?.cancel()
-        changesTask = nil
-        pending?.cancel()
-        pending = nil
+    /// A change is waiting for its write, or a write is under way.
+    var hasUnwrittenChanges: Bool { pending != nil || exportsInFlight > 0 }
+
+    /// Writes now whatever is waiting, and waits for any write under way.
+    func flush() async {
+        if pending != nil {
+            cancelPending()
+            await exportNow()
+        } else {
+            await lastExport?.value
+        }
+    }
+
+    /// For quitting: `flush`, but no longer than `timeout`. Returns whether everything was written.
+    func finishWrites(within timeout: Duration) async -> Bool {
+        let (outcome, report) = AsyncStream.makeStream(of: Bool.self)
+        // Left to finish on its own if the deadline comes first; quitting ends it anyway.
+        Task {
+            await flush()
+            report.yield(true)
+        }
+        let deadline = Task {
+            try? await Task.sleep(for: timeout)
+            report.yield(false)
+        }
+        var finished = false
+        for await value in outcome {
+            finished = value
+            break
+        }
+        deadline.cancel()
+        return finished
     }
 
     /// Writes the file now if the option is on and a folder is set, after any export in progress.
     func exportNow() async {
+        exportsInFlight += 1
+        defer { exportsInFlight -= 1 }
         let previous = lastExport
         let export = Task { [weak self] in
             await previous?.value
@@ -76,13 +111,25 @@ final class CSVAutoExporter {
 
     // MARK: Private
 
+    /// Counts from the first unwritten change: a write already scheduled is not pushed back, and
+    /// the data it reads when it starts includes every change made until then.
     private func scheduleExport() {
-        guard settings.autoExportEnabled else { return }
-        pending?.cancel()
+        guard settings.autoExportEnabled, pending == nil else { return }
+        pendingGeneration += 1
+        let generation = pendingGeneration
         pending = Task { [weak self, delay] in
             do { try await Task.sleep(for: delay) } catch { return }
-            await self?.exportNow()
+            guard let self, self.pendingGeneration == generation else { return }
+            // Cleared before the write reads the data, so a change from here on schedules another.
+            self.pending = nil
+            await self.exportNow()
         }
+    }
+
+    private func cancelPending() {
+        pending?.cancel()
+        pending = nil
+        pendingGeneration += 1
     }
 
     private func observeSettings() {
@@ -105,7 +152,7 @@ final class CSVAutoExporter {
             seenBookmark = bookmark
         }
         guard enabled else {
-            pending?.cancel()
+            cancelPending()
             return
         }
         if !seenEnabled || bookmark != seenBookmark {

@@ -240,6 +240,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Opening MyTime again (from Spotlight, the Finder or a second copy) is how the main window
     /// comes back, so it always does, even when it is open but behind other windows. The answer
     /// does not depend on `hasVisibleWindows`, which may count the menu bar item's own window.
+    /// A change waits up to a minute before the CSV copy is written. Quitting first writes it, for
+    /// up to about three seconds, so the copy left behind has everything the database has.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let exporter = services?.exporter, exporter.hasUnwrittenChanges else { return .terminateNow }
+        Task { @MainActor in
+            let finished = await exporter.finishWrites(within: .seconds(3))
+            Log.note("quitting; CSV copy \(finished ? "written" : "not finished in time")")
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         actions.openMainWindow(nil)
         return false
