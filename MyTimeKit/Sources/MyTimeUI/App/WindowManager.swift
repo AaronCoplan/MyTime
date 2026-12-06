@@ -40,6 +40,16 @@ final class WindowManager {
         // A new window puts the cursor in the first text field it finds. On Types that is the
         // selected type's name, where a stray keystroke would rename it.
         if isNew { mainWindow?.makeFirstResponder(nil) }
+        // Showing a window does not always change what the user can see of it: it may stay on
+        // another Space. No notification then corrects the flag set above, so it is checked once
+        // the window has had time to come forward. If it becomes visible later, the occlusion
+        // change says so.
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let window = self.mainWindow else { return }
+                self.mainPresence.isOnScreen = window.isVisible && window.occlusionState.contains(.visible)
+            }
+        }
     }
 
     func showSettings() {

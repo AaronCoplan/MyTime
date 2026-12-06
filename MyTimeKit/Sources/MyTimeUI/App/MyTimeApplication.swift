@@ -33,6 +33,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var panel: PanelController?
     private var windows: WindowManager?
     private var services: BackgroundServices?
+    /// Set while the app waits to quit until the CSV copy is written.
+    private var quitHold: QuitHold?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = MainMenu.make()
@@ -139,11 +141,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             _ = model.pendingAlerts
             _ = model.shownAlert
         } onChange: { [weak self] in
-            Task { @MainActor in
-                // Re-armed before showing anything, so a failure reported while an alert is up
-                // is noticed and shown once it is dismissed.
-                self?.trackAlerts(model: model)
-                self?.showNextAlert(model: model)
+            // From the run loop, not a task: the alert of its own is modal, and a modal run loop
+            // started inside a main-actor job keeps every other main-actor job waiting until it
+            // ends. That would hold up store changes, the CSV copy, the backup and the menu bar's
+            // clock for as long as the alert stays up.
+            RunLoop.main.perform(inModes: [.common]) {
+                MainActor.assumeIsolated {
+                    // Re-armed before showing anything, so a failure reported while an alert is
+                    // up is noticed, and shown once that one is dismissed.
+                    self?.trackAlerts(model: model)
+                    self?.showNextAlert(model: model)
+                }
             }
         }
     }
@@ -244,10 +252,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// up to about three seconds, so the copy left behind has everything the database has.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let exporter = services?.exporter, exporter.hasUnwrittenChanges else { return .terminateNow }
-        Task { @MainActor in
-            let finished = await exporter.finishWrites(within: .seconds(3))
+        // Asked again while the first answer is still owed.
+        if quitHold != nil { return .terminateLater }
+        // The hold's own deadline is the backstop; it comes just after the exporter's, which
+        // answers first whenever main-actor tasks are running at all.
+        let hold = QuitHold(deadline: 3.5) { finished in
             Log.note("quitting; CSV copy \(finished ? "written" : "not finished in time")")
             NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        quitHold = hold
+        Task { @MainActor in
+            hold.answer(finished: await exporter.finishWrites(within: .seconds(3)))
         }
         return .terminateLater
     }
