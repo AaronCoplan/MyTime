@@ -35,7 +35,15 @@ final class PanelController: NSObject, NSWindowDelegate {
     init(model: AppModel, content: some View, anchor: @escaping () -> NSStatusBarButton?) {
         self.model = model
         self.anchor = anchor
-        host = NSHostingController(rootView: AnyView(content))
+        // A solid background, not a translucent material: over a dark window the popover material
+        // turns mid-gray in light appearance and the secondary text loses its contrast.
+        let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+        host = NSHostingController(rootView: AnyView(
+            content
+                .background(Theme.windowBackground)
+                .clipShape(shape)
+                .overlay(shape.strokeBorder(Theme.hairline, lineWidth: 1))
+        ))
         // The non-activating style has to be there from the start; adding it later does not take.
         window = PanelWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 200),
                              styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
@@ -45,21 +53,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         // The panel follows the SwiftUI content's own size as timers and types come and go.
         host.sizingOptions = .preferredContentSize
 
-        let background = NSVisualEffectView()
-        background.material = .popover
-        background.blendingMode = .behindWindow
-        background.state = .active
-        background.maskImage = Self.roundedMask(radius: Self.cornerRadius)
-        host.view.translatesAutoresizingMaskIntoConstraints = false
-        background.addSubview(host.view)
-        NSLayoutConstraint.activate([
-            host.view.leadingAnchor.constraint(equalTo: background.leadingAnchor),
-            host.view.trailingAnchor.constraint(equalTo: background.trailingAnchor),
-            host.view.topAnchor.constraint(equalTo: background.topAnchor),
-            host.view.bottomAnchor.constraint(equalTo: background.bottomAnchor),
-        ])
-
-        window.contentView = background
+        window.contentView = host.view
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = true
@@ -153,19 +147,6 @@ final class PanelController: NSObject, NSWindowDelegate {
             top = max(top, min(screen.maxY - gap, screen.minY + margin + size.height))
         }
         return NSRect(x: x.rounded(), y: (top - size.height).rounded(), width: size.width, height: size.height)
-    }
-
-    /// A stretchable rounded rectangle; the supported way to give a visual effect view round corners.
-    private static func roundedMask(radius: CGFloat) -> NSImage {
-        let edge = radius * 2 + 1
-        let image = NSImage(size: NSSize(width: edge, height: edge), flipped: false) { rect in
-            NSColor.black.setFill()
-            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
-            return true
-        }
-        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
-        image.resizingMode = .stretch
-        return image
     }
 
     // MARK: Keys and clicks

@@ -143,7 +143,8 @@ private struct PanelTypeRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PanelRowButtonStyle(isRunning: row.isRunning))
-        .accessibilityElement(children: .ignore)
+        // The label replaces what the texts inside would say. The row must stay a button for
+        // assistive apps: wrapping it in a new accessibility element would drop its press action.
         .accessibilityLabel(row.accessibilityLabel(now: now, locale: locale))
         // What Option-click does, for anyone not using a mouse.
         .accessibilityAction(named: "Run only this") { action(true) }
