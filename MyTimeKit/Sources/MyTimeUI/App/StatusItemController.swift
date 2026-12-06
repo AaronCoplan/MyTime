@@ -42,6 +42,7 @@ final class StatusItemController: NSObject {
     private let settings: AppSettings
     private var timer: Timer?
     private var shown: MenuBarLabel?
+    private var systemObservers: [any NSObjectProtocol] = []
 
     init(model: AppModel, settings: AppSettings) {
         self.model = model
@@ -56,6 +57,22 @@ final class StatusItemController: NSObject {
             button.imagePosition = .imageLeading
         }
         track()
+        observeClock()
+    }
+
+    /// The minute timer does not count time asleep, and nothing in the model changes on wake or
+    /// when the clock is set, so without this the label would show the old time until the timer
+    /// next fires, up to a minute later.
+    private func observeClock() {
+        let refresh: @Sendable (Notification) -> Void = { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+        systemObservers = [
+            NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil,
+                                                              queue: .main, using: refresh),
+            NotificationCenter.default.addObserver(forName: .NSSystemClockDidChange, object: nil, queue: .main,
+                                                   using: refresh),
+        ]
     }
 
     var button: NSStatusBarButton? { item.button }
