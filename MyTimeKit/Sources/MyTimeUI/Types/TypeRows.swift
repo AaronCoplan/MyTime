@@ -75,9 +75,10 @@ enum TypeRows {
         entryCount == 0 && !hasChildren(type.id, in: types)
     }
 
-    /// Every other type, active ones first, in display order.
+    /// Every other active type, in display order. Archived types are left out: a running entry
+    /// merged into one would keep running on a type no screen lists.
     static func mergeTargets(for type: ActivityType, in types: [ActivityType]) -> [ActivityType] {
-        types.orderedForDisplay(includeArchived: true).filter { $0.id != type.id }
+        types.orderedForDisplay().filter { $0.id != type.id }
     }
 
     /// "New type", or "New type 2" and so on when that name is taken (ignoring case, as the store does).

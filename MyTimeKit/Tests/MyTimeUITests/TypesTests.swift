@@ -81,8 +81,9 @@ import Testing
         #expect(!TypeRows.canDelete(work, entryCount: 0, in: types))
     }
 
-    @Test func mergeTargetsAreEveryOtherTypeActiveFirst() {
-        #expect(TypeRows.mergeTargets(for: coding, in: types).map(\.name) == ["Work", "Meetings", "In House", "Old"])
+    @Test func mergeTargetsAreEveryOtherActiveType() {
+        #expect(TypeRows.mergeTargets(for: coding, in: types).map(\.name) == ["Work", "Meetings", "In House"])
+        #expect(TypeRows.mergeTargets(for: old, in: types).map(\.name) == ["Work", "Coding @ Work", "Meetings", "In House"])
     }
 
     @Test func newTypeNamesAvoidTakenNames() {

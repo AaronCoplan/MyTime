@@ -9,6 +9,10 @@ public struct TypesView: View {
     @State private var figures: Figures?
     /// The type whose name field should take focus once it shows, after "Add type".
     @State private var focusRequest: UUID?
+    @State private var width: CGFloat = 1000
+
+    /// Room for the list beside the detail; narrower windows stack them.
+    private static let sideBySideWidth: CGFloat = 460 + 24 + 340
 
     /// Entry counts and all-time totals, which the shared model does not keep.
     struct Figures: Sendable {
@@ -19,24 +23,25 @@ public struct TypesView: View {
     public init() {}
 
     public var body: some View {
-        let figures = figures ?? Figures(counts: [:], totals: TimeSummary())
-        let active = TypeRows.active(types: model.types, counts: figures.counts, totals: figures.totals)
-        let archived = TypeRows.archived(types: model.types, counts: figures.counts, totals: figures.totals)
+        let shown = figures ?? Figures(counts: [:], totals: TimeSummary())
+        let active = TypeRows.active(types: model.types, counts: shown.counts, totals: shown.totals)
+        let archived = TypeRows.archived(types: model.types, counts: shown.counts, totals: shown.totals)
+        let sideBySide = width >= Self.sideBySideWidth
+        // One layout whose kind changes, rather than two copies of the views, so resizing across
+        // the threshold keeps the detail (and an edit in progress) alive.
+        let layout = sideBySide ? AnyLayout(HStackLayout(alignment: .top, spacing: 24))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 24))
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 header
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 24) {
-                        list(active: active, archived: archived)
-                            .frame(minWidth: 460, maxWidth: .infinity)
-                        detail(figures: figures)
-                            .frame(width: 340)
-                    }
-                    VStack(alignment: .leading, spacing: 24) {
-                        list(active: active, archived: archived)
-                        detail(figures: figures)
-                    }
+                layout {
+                    list(active: active, archived: archived)
+                        .frame(maxWidth: .infinity)
+                    detail(figures: figures)
+                        .frame(width: sideBySide ? 340 : nil)
+                        .frame(maxWidth: sideBySide ? nil : .infinity)
                 }
+                .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
             }
             .padding(.top, 24)
             .padding(.horizontal, 32)
@@ -48,6 +53,10 @@ public struct TypesView: View {
         }
         .onChange(of: model.revision, initial: true) {
             selectSomethingIfNeeded()
+        }
+        .onChange(of: navigation.selectedTypeID) { _, id in
+            // A focus request belongs to the type just added; once the user moves on, drop it.
+            if focusRequest != id { focusRequest = nil }
         }
     }
 
@@ -70,10 +79,9 @@ public struct TypesView: View {
     }
 
     @ViewBuilder
-    private func detail(figures: Figures) -> some View {
+    private func detail(figures: Figures?) -> some View {
         if let id = navigation.selectedTypeID, let type = model.type(id) {
-            TypeDetail(type: type, entryCount: figures.counts[id] ?? 0, counts: figures.counts,
-                       focusRequest: $focusRequest)
+            TypeDetail(type: type, entryCount: figures.map { $0.counts[id] ?? 0 }, focusRequest: $focusRequest)
                 .id(type.id)
         } else {
             Text(model.types.isEmpty ? "Add a type to start tracking" : "Select a type")
@@ -110,17 +118,32 @@ public struct TypesView: View {
     private func selectSomethingIfNeeded() {
         guard model.isLoaded else { return }
         if let id = navigation.selectedTypeID, model.type(id) != nil { return }
+        // A type just added may not be in a reload that started before it was created.
+        if let id = navigation.selectedTypeID, id == focusRequest { return }
         navigation.selectedTypeID = model.displayTypes.first?.id
             ?? model.types.orderedForDisplay(includeArchived: true).first?.id
     }
 
+    /// Creates "New type" (or the next free variant), selects it and puts the cursor in its name.
     private func addType() {
-        let name = TypeRows.newTypeName(existing: model.types)
         Task {
-            guard let type = await model.attempt({ try await $0.createType(name: name, parentID: nil, colorHex: nil) })
-            else { return }
-            focusRequest = type.id
-            navigation.selectedTypeID = type.id
+            // `model.types` can lag behind a type added a moment ago, so a taken name is
+            // retried with the next one instead of being reported.
+            var taken = model.types
+            for _ in 0..<50 {
+                let name = TypeRows.newTypeName(existing: taken)
+                do {
+                    let type = try await model.store.createType(name: name, parentID: nil, colorHex: nil)
+                    focusRequest = type.id
+                    navigation.selectedTypeID = type.id
+                    return
+                } catch StoreError.duplicateTypeName {
+                    taken.append(ActivityType(name: name, colorHex: "#000000"))
+                } catch {
+                    model.alert = AppAlert(error: error)
+                    return
+                }
+            }
         }
     }
 
@@ -276,8 +299,8 @@ private struct TypeDetail: View {
     @Environment(AppModel.self) private var model
 
     let type: ActivityType
-    let entryCount: Int
-    let counts: [UUID: Int]
+    /// Nil until the counts have loaded; Delete and Merge wait for it.
+    let entryCount: Int?
     @Binding var focusRequest: UUID?
 
     @State private var draftName = ""
@@ -320,7 +343,7 @@ private struct TypeDetail: View {
         }
         .onDisappear { commitName() }
         .sheet(isPresented: $showingMerge) {
-            TypeMergeSheet(source: type, entryCount: entryCount, targets: TypeRows.mergeTargets(for: type, in: model.types))
+            TypeMergeSheet(source: type, entryCount: entryCount ?? 0, targets: TypeRows.mergeTargets(for: type, in: model.types))
         }
     }
 
@@ -392,8 +415,9 @@ private struct TypeDetail: View {
     }
 
     private var buttons: some View {
-        let canDelete = TypeRows.canDelete(type, entryCount: entryCount, in: model.types)
-        let canMerge = !TypeRows.hasChildren(type.id, in: model.types) && model.types.count > 1
+        let canDelete = entryCount.map { TypeRows.canDelete(type, entryCount: $0, in: model.types) } ?? false
+        let canMerge = entryCount != nil && !TypeRows.hasChildren(type.id, in: model.types)
+            && !TypeRows.mergeTargets(for: type, in: model.types).isEmpty
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 10) {
                 archiveButton
@@ -450,10 +474,12 @@ private struct TypeDetail: View {
         let id = type.id
         let saved = type.name
         let name = draftName
-        guard name != saved else { return }
+        // The store trims names, so surrounding spaces alone are no change. A type deleted or
+        // merged away while its name was being edited has nothing left to rename.
+        guard name.trimmingCharacters(in: .whitespacesAndNewlines) != saved, model.type(id) != nil else { return }
         Task {
             let renamed: Void? = await model.attempt { try await $0.renameType(id: id, to: name) }
-            if renamed == nil { draftName = saved }
+            draftName = renamed == nil ? saved : name.trimmingCharacters(in: .whitespacesAndNewlines)
         }
     }
 }
@@ -480,7 +506,7 @@ struct TypeMergeSheet: View {
             Picker("Merge into", selection: $targetID) {
                 Text("Choose a type").tag(UUID?.none)
                 ForEach(targets) { target in
-                    Text(target.isArchived ? "\(target.name) (archived)" : target.name).tag(UUID?.some(target.id))
+                    Text(target.name).tag(UUID?.some(target.id))
                 }
             }
             .controlSize(.large)
