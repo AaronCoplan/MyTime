@@ -44,7 +44,26 @@ final class WindowManager {
     }
 
     private func present(_ window: NSWindow?) {
-        NSApp.activate()
+        (NSApp as ForcedActivation).activateInFrontOfOtherApps()
         window?.makeKeyAndOrderFront(nil)
+        // If activation is refused anyway, the window is at least visible rather than buried.
+        window?.orderFrontRegardless()
+    }
+}
+
+/// A menu bar app has no Dock icon to click, so when the user asks for one of its windows from
+/// the menu bar item or a global shortcut, the app has to bring itself forward. The cooperative
+/// `activate()` is refused in exactly that situation, because another app is active and has not
+/// yielded. The older call still works; reaching it through a protocol keeps its deprecation
+/// warning to this one place.
+@MainActor
+private protocol ForcedActivation {
+    func activateInFrontOfOtherApps()
+}
+
+extension NSApplication: ForcedActivation {
+    @available(macOS, deprecated: 14.0, message: "Deliberate: see ForcedActivation")
+    fileprivate func activateInFrontOfOtherApps() {
+        activate(ignoringOtherApps: true)
     }
 }

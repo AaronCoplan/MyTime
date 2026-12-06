@@ -49,13 +49,18 @@ final class HotKeyCenter {
         let id = EventHotKeyID(signature: Self.signature, id: slot.rawValue)
         let status = RegisterEventHotKey(hotKey.keyCode, hotKey.carbonModifiers, id,
                                          GetApplicationEventTarget(), 0, &reference)
-        guard status == noErr, let reference else { return false }
+        guard status == noErr, let reference else {
+            Log.note("hot key \(slot) refused, status \(status)")
+            return false
+        }
         references[slot] = reference
+        Log.note("hot key \(slot) registered: \(hotKey.displayParts.joined())")
         return true
     }
 
     private func fire(_ rawSlot: UInt32) {
         guard let slot = Slot(rawValue: rawSlot) else { return }
+        Log.note("hot key \(slot) pressed")
         actions[slot]?()
     }
 }
