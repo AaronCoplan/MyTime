@@ -117,6 +117,41 @@ private struct Boom: Error {}
         #expect(db.changeTracker.pending.isEmpty)
     }
 
+    @Test func failingCommitRollsBackAndReportsNothing() throws {
+        let db = try makeSchemaConnection()
+        _ = db.changeTracker.takeCommitted()
+        // A deferred foreign key is checked by COMMIT itself, so it is COMMIT that fails here.
+        #expect(throws: SQLiteError.self) {
+            _ = try db.immediateTransaction {
+                try db.execute("PRAGMA defer_foreign_keys = ON")
+                try db.run("INSERT INTO import_batch VALUES ('B', 's', 'f', 'h', 0, 0)")
+                try db.run("INSERT INTO entry (id, type_id, start_at) VALUES ('E', 'NO SUCH TYPE', 0)")
+            }
+        }
+        #expect(!db.isInTransaction)
+        #expect(try db.scalarInt("SELECT count(*) FROM entry") == 0)
+        #expect(try db.scalarInt("SELECT count(*) FROM import_batch") == 0)
+        #expect(db.changeTracker.takeCommitted().isEmpty)
+
+        let next = try db.immediateTransaction {
+            try db.run("INSERT INTO import_batch VALUES ('B', 's', 'f', 'h', 0, 0)")
+        }
+        #expect(next.tables == ["import_batch"])
+    }
+
+    /// Stands in for a ROLLBACK that failed and left SQLite's transaction open: the next
+    /// transaction closes it instead of trapping, and the stale work is not committed.
+    @Test func aTransactionLeftOpenIsRolledBackByTheNextOne() throws {
+        let db = try SQLiteConnection(location: .inMemory)
+        try db.execute("CREATE TABLE t (v INTEGER)")
+        try db.execute("BEGIN; INSERT INTO t VALUES (1);")
+        #expect(db.isInTransaction)
+        let result = try db.immediateTransaction { try db.run("INSERT INTO t VALUES (2)") }
+        #expect(result.tables == ["t"])
+        #expect(!db.isInTransaction)
+        #expect(try db.query("SELECT v FROM t") { $0.int(0) } == [2])
+    }
+
     @Test func backupCopiesEveryRow() throws {
         let dir = try TemporaryDirectory()
         let source = try SQLiteConnection(location: .inMemory)

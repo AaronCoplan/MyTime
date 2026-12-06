@@ -12,6 +12,30 @@ enum Schema {
 
     static var currentVersion: Int { migrations.count }
 
+    /// Opens the way the store does: identity first, so a file that is not ours is refused before
+    /// any setting (such as the journal mode) is written to it; then settings; then migrations.
+    static func prepare(_ db: SQLiteConnection) throws {
+        try db.execute("PRAGMA busy_timeout = 2000")
+        try checkIdentity(db)
+        try configure(db)
+        try migrate(db)
+    }
+
+    /// Refuses a database that is not MyTime's, then one written by a newer MyTime.
+    /// Ours always carries `applicationID` from the first migration on, so a file without it must
+    /// be completely empty.
+    static func checkIdentity(_ db: SQLiteConnection) throws {
+        let appID = try db.applicationID
+        let found = try db.userVersion
+        if appID != applicationID {
+            let tables = try db.scalarInt("SELECT count(*) FROM sqlite_schema") ?? 0
+            if appID != 0 || found != 0 || tables > 0 { throw StoreError.notAMyTimeDatabase }
+        }
+        if found > currentVersion {
+            throw StoreError.databaseTooNew(version: found, supported: currentVersion)
+        }
+    }
+
     /// Pragmas that apply per connection and must be set on every open.
     static func configure(_ db: SQLiteConnection) throws {
         try db.execute("""
@@ -31,19 +55,8 @@ enum Schema {
 
     /// Brings the database up to `currentVersion`, one transaction per step.
     static func migrate(_ db: SQLiteConnection) throws {
+        try checkIdentity(db)
         let found = try db.userVersion
-        if found > currentVersion {
-            throw StoreError.databaseTooNew(version: found, supported: currentVersion)
-        }
-        let appID = try db.applicationID
-        if appID != 0 && appID != applicationID {
-            throw StoreError.notAMyTimeDatabase
-        }
-        if found == 0 && appID == 0 {
-            // A user_version of 0 with tables in it is someone else's database.
-            let tables = try db.scalarInt("SELECT count(*) FROM sqlite_schema") ?? 0
-            if tables > 0 { throw StoreError.notAMyTimeDatabase }
-        }
         for version in found..<currentVersion {
             _ = try db.immediateTransaction {
                 try migrations[version](db)

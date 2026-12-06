@@ -143,10 +143,25 @@ final class SQLiteConnection {
         try transaction(rollbackAlways: true, body).value
     }
 
+    /// True only while a transaction body runs, so a nested call (a programming error) can be told
+    /// apart from a transaction SQLite still holds open after a failed ROLLBACK.
+    private var inTransactionBody = false
+
     private func transaction<T>(rollbackAlways: Bool, _ body: () throws -> T) throws -> (value: T, tables: Set<String>) {
-        precondition(!isInTransaction, "nested transaction")
+        precondition(!inTransactionBody, "nested transaction")
+        if isInTransaction {
+            // A ROLLBACK failed earlier and SQLite kept the transaction. Close it now rather than
+            // refusing every later write; nothing in it was ever committed.
+            try? execute("ROLLBACK")
+            if isInTransaction {
+                throw SQLiteError(code: SQLITE_MISUSE, extendedCode: SQLITE_MISUSE,
+                                  message: "an earlier transaction could not be rolled back", sql: nil)
+            }
+        }
         changeTracker.discardAll()
         try execute("BEGIN IMMEDIATE")
+        inTransactionBody = true
+        defer { inTransactionBody = false }
         let value: T
         do {
             value = try body()
@@ -157,6 +172,7 @@ final class SQLiteConnection {
             }
         } catch {
             // COMMIT can fail and leave the transaction open; make sure nothing is left behind.
+            // If the ROLLBACK fails too, the next transaction retries it (see above).
             if isInTransaction { try? execute("ROLLBACK") }
             changeTracker.discardAll()
             throw error
