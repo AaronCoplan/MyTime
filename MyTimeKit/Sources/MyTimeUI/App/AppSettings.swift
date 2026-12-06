@@ -28,6 +28,13 @@ public struct HotKey: Codable, Hashable, Sendable {
         return parts + [keyLabel]
     }
 
+    /// Whether `other` is the same key and modifiers. The label only describes the key, and two
+    /// recordings of one combination can label it differently (under another keyboard layout).
+    public func hasSameKeys(as other: HotKey?) -> Bool {
+        guard let other else { return false }
+        return keyCode == other.keyCode && carbonModifiers == other.carbonModifiers
+    }
+
     public static func carbonModifiers(from flags: NSEvent.ModifierFlags) -> UInt32 {
         var result = 0
         if flags.contains(.control) { result |= controlKey }
@@ -63,6 +70,16 @@ public final class AppSettings {
 
     public var backupKeepCount: Int { didSet { defaults.set(backupKeepCount, forKey: Key.backupKeepCount) } }
     public var lastBackup: Date? { didSet { defaults.set(lastBackup, forKey: Key.lastBackup) } }
+
+    // Not preferences: the state of the shortcuts in this run, kept here so the shell and the
+    // Settings window can share it. Never written to `UserDefaults`.
+
+    /// True while Settings records a shortcut. Both shortcuts are unregistered meanwhile, so the
+    /// combination being typed reaches the recorder instead of opening the panel or stopping timers.
+    public internal(set) var isRecordingHotKey = false
+    /// The system refused to register the shortcut, for example because another app holds it.
+    public internal(set) var panelHotKeyRefused = false
+    public internal(set) var stopAllHotKeyRefused = false
 
     @ObservationIgnored private let defaults: UserDefaults
 

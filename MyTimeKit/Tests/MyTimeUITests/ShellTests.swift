@@ -98,6 +98,30 @@ import Testing
         #expect(PanelController.digit(forKeyCode: UInt16(kVK_ANSI_0)) == nil)
         #expect(PanelController.digit(forKeyCode: UInt16(kVK_ANSI_A)) == nil)
     }
+
+    @Test func keysToggleCloseOrPass() {
+        func action(_ code: Int, _ modifiers: NSEvent.ModifierFlags = [], isRepeat: Bool = false) -> PanelController.KeyAction {
+            PanelController.keyAction(keyCode: UInt16(code), modifiers: modifiers, isRepeat: isRepeat, typeCount: 3)
+        }
+        #expect(action(kVK_ANSI_2) == .toggle(index: 1, exclusive: false))
+        #expect(action(kVK_ANSI_Keypad3, .option) == .toggle(index: 2, exclusive: true))
+        #expect(action(kVK_ANSI_4) == .pass)
+        #expect(action(kVK_ANSI_1, .command) == .pass)
+        #expect(action(kVK_ANSI_A) == .pass)
+        #expect(action(kVK_Escape) == .close)
+    }
+
+    @Test func aHeldKeyActsOnce() {
+        func action(_ code: Int, _ modifiers: NSEvent.ModifierFlags = []) -> PanelController.KeyAction {
+            PanelController.keyAction(keyCode: UInt16(code), modifiers: modifiers, isRepeat: true, typeCount: 3)
+        }
+        #expect(action(kVK_ANSI_1) == .ignore)
+        #expect(action(kVK_ANSI_1, .option) == .ignore)
+        #expect(action(kVK_Escape) == .ignore)
+        // Keys the panel does not handle still go on as before.
+        #expect(action(kVK_ANSI_9) == .pass)
+        #expect(action(kVK_ANSI_W, .command) == .pass)
+    }
 }
 
 @Suite struct AppEnvironmentTests {

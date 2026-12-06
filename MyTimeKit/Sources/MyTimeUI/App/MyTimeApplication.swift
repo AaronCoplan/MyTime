@@ -25,7 +25,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settings: AppSettings?
     private let navigation = Navigation()
     private let actions = AppActions()
-    private let hotKeys = HotKeyCenter()
+    /// Created on first use, so a copy that hands over to a running one installs nothing.
+    private lazy var hotKeys = HotKeyCenter()
+    /// Held for the life of the process: this copy owns the data directory.
+    private var instanceLock: InstanceLock?
     private var statusItem: StatusItemController?
     private var panel: PanelController?
     private var windows: WindowManager?
@@ -35,6 +38,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = MainMenu.make()
         do {
             let environment = try AppEnvironment.live()
+            // Before anything else touches the data, the menu bar or the shortcuts.
+            switch try InstanceLock.acquire(in: environment.dataDirectory) {
+            case .acquired(let lock):
+                instanceLock = lock
+            case .heldElsewhere(let pid):
+                Log.note("another copy holds the data directory, pid \(pid.map(String.init) ?? "unknown")")
+                handOver(toCopyWith: pid)
+                return
+            }
             let store = try Store(location: .file(environment.databaseURL))
             let model = AppModel(store: store)
             let settings = AppSettings(defaults: environment.defaults)
@@ -53,6 +65,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.informativeText = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
             alert.runModal()
             NSApp.terminate(nil)
+        }
+    }
+
+    /// Asks the copy that is already running to bring its window forward, then quits without
+    /// having touched the data, the menu bar or the shortcuts.
+    private func handOver(toCopyWith pid: pid_t?) {
+        let current = NSRunningApplication.current
+        let bundleID = Bundle.main.bundleIdentifier
+        // The recorded pid is only trusted when it is still a copy of this app.
+        let recorded = pid.flatMap(NSRunningApplication.init(processIdentifier:))
+            .flatMap { $0.bundleIdentifier == bundleID && $0 != current ? $0 : nil }
+        let other = recorded ?? bundleID.flatMap {
+            NSRunningApplication.runningApplications(withBundleIdentifier: $0).first { $0 != current }
+        }
+        guard let url = other?.bundleURL else {
+            NSApp.terminate(nil)
+            return
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        // Opening an app that is already running sends it a reopen event, which shows its main window.
+        NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, error in
+            if let error { Log.note("handing over to the running copy failed: \(error.localizedDescription)") }
+            Task { @MainActor in NSApp.terminate(nil) }
         }
     }
 
@@ -94,39 +130,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         trackAlerts(model: model)
     }
 
-    /// The main window shows failures itself. When it is not open (a timer toggled from the panel
-    /// or a shortcut, say) there is nowhere for SwiftUI to put the alert, so it is shown here.
+    /// Shows reported failures one at a time: in the main window when the user is looking at it,
+    /// otherwise in an alert of its own (a timer toggled from the panel or a shortcut, say).
+    /// Failures that arrive while one is on screen wait their turn.
     private func trackAlerts(model: AppModel) {
         withObservationTracking {
-            _ = model.alert
+            _ = model.pendingAlerts
+            _ = model.shownAlert
         } onChange: { [weak self] in
             Task { @MainActor in
-                self?.showAlertIfNoWindowWill(model: model)
+                // Re-armed before showing anything, so a failure reported while an alert is up
+                // is noticed and shown once it is dismissed.
                 self?.trackAlerts(model: model)
+                self?.showNextAlert(model: model)
             }
         }
     }
 
-    private func showAlertIfNoWindowWill(model: AppModel) {
-        guard let failure = model.alert, windows?.isMainVisible != true else { return }
-        model.alert = nil
+    private func showNextAlert(model: AppModel) {
+        guard model.shownAlert == nil, !model.pendingAlerts.isEmpty, let windows else { return }
+        if windows.alertPlacement == .mainWindow {
+            model.showNextAlert(inMainWindow: true)
+            return
+        }
+        guard let failure = model.showNextAlert(inMainWindow: false) else { return }
         panel?.close()
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = failure.title
         alert.informativeText = failure.message
-        windows?.bringAppForward()
+        windows.bringAppForward()
         alert.runModal()
+        // Clearing it is a change the tracking sees, which shows the next one.
+        model.alertDismissed()
     }
 
-    /// Registers the global shortcuts now and again whenever the user changes one.
+    /// Registers the global shortcuts now and again whenever the user changes one. While Settings
+    /// records a shortcut neither is registered; both come back when the recording ends.
     private func trackHotKeys(settings: AppSettings) {
+        var suspended = false
+        var panelRegistered = true
+        var stopAllRegistered = true
         withObservationTracking {
-            hotKeys.set(.panel, hotKey: settings.panelHotKey) { [weak self] in self?.panel?.toggle() }
-            hotKeys.set(.stopAll, hotKey: settings.stopAllHotKey) { [weak self] in self?.model?.stopAll() }
+            suspended = settings.isRecordingHotKey
+            let panelKey = settings.panelHotKey
+            let stopAllKey = settings.stopAllHotKey
+            panelRegistered = hotKeys.set(.panel, hotKey: suspended ? nil : panelKey) { [weak self] in
+                self?.panel?.toggle()
+            }
+            stopAllRegistered = hotKeys.set(.stopAll, hotKey: suspended ? nil : stopAllKey) { [weak self] in
+                self?.model?.stopAll()
+            }
         } onChange: { [weak self] in
             Task { @MainActor in self?.trackHotKeys(settings: settings) }
         }
+        // Outside the tracking, and only when they change, so this cannot trigger itself.
+        guard !suspended else { return }
+        if settings.panelHotKeyRefused == panelRegistered { settings.panelHotKeyRefused = !panelRegistered }
+        if settings.stopAllHotKeyRefused == stopAllRegistered { settings.stopAllHotKeyRefused = !stopAllRegistered }
     }
 
     private func contextMenu() -> NSMenu {
@@ -175,9 +236,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Opening MyTime again (from Spotlight, the Finder or a second copy) is how the main window
+    /// comes back, so it always does, even when it is open but behind other windows. The answer
+    /// does not depend on `hasVisibleWindows`, which may count the menu bar item's own window.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if !hasVisibleWindows { actions.openMainWindow(nil) }
-        return true
+        actions.openMainWindow(nil)
+        return false
     }
 }
 

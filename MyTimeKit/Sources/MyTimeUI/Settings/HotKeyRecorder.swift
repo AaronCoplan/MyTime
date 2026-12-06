@@ -72,21 +72,25 @@ final class HotKeyRecorder {
 
     private(set) var target: Target?
     @ObservationIgnored private var monitor: Any?
-    @ObservationIgnored private var resignObserver: (any NSObjectProtocol)?
+    @ObservationIgnored private var windowObservers: [any NSObjectProtocol] = []
     @ObservationIgnored private var onRecord: ((HotKey) -> Bool)?
+    /// Told while recording, so the shell takes the global shortcuts away until it ends.
+    @ObservationIgnored private var settings: AppSettings?
 
     init(target: Target? = nil) {
         self.target = target
     }
 
     /// `onRecord` returns false to refuse a shortcut (one already used elsewhere) and keep listening.
-    func start(_ target: Target, onRecord: @escaping (HotKey) -> Bool) {
+    func start(_ target: Target, settings: AppSettings, onRecord: @escaping (HotKey) -> Bool) {
         stop()
         self.target = target
         self.onRecord = onRecord
+        self.settings = settings
+        settings.isRecordingHotKey = true
         // Only keys typed in the window that is recording count; the panel and the main window
-        // keep working, and leaving the window ends the recording.
-        let window = NSApp.keyWindow
+        // keep working, and leaving or closing the window ends the recording.
+        let window = NSApp?.keyWindow
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard event.window === window else { return event }
             MainActor.assumeIsolated {
@@ -96,21 +100,25 @@ final class HotKeyRecorder {
             return nil
         }
         if let window {
-            resignObserver = NotificationCenter.default.addObserver(
-                forName: NSWindow.didResignKeyNotification, object: window, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.stop() }
+            windowObservers = [NSWindow.didResignKeyNotification, NSWindow.willCloseNotification].map { name in
+                NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.stop() }
+                }
             }
         }
     }
 
+    /// Ends the recording, however it ends: a key captured, Esc, Cancel, the window losing focus
+    /// or closing, or the view going away.
     func stop() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
-        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
-        resignObserver = nil
+        for observer in windowObservers { NotificationCenter.default.removeObserver(observer) }
+        windowObservers = []
         onRecord = nil
         target = nil
+        settings?.isRecordingHotKey = false
+        settings = nil
     }
 
     private func handle(_ event: NSEvent) {
