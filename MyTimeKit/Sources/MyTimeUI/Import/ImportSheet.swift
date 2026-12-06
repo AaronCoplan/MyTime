@@ -12,6 +12,8 @@ public struct ImportSheet: View {
 
     @State private var content: ImportContent?
     @State private var nesting: Set<String> = []
+    /// Names of the aTimeLogger types whose box is unchecked. Empty at first: everything is imported.
+    @State private var excluded: Set<String> = []
     @State private var isImporting = false
     /// Set when the store reports this file was imported before.
     @State private var alreadyImported: ImportBatch?
@@ -32,7 +34,8 @@ public struct ImportSheet: View {
                 if let batch = alreadyImported ?? batch {
                     alreadyImportedView(parsed, batch: batch)
                 } else {
-                    aTimeLogger(ATimeLoggerPreview(parsed, existingTypes: model.types))
+                    aTimeLogger(ATimeLoggerPreview(parsed, existingTypes: model.types, excluded: excluded,
+                                                   calendar: model.calendar))
                 }
             case .myTime(let rows, let outcome, let lineCount):
                 if let applyProblems {
@@ -63,8 +66,9 @@ public struct ImportSheet: View {
         let loaded = await ImportContent.load(file.url, store: model.store, calendar: model.calendar)
         // Another file was chosen while this one loaded; its own task fills the sheet.
         guard !Task.isCancelled else { return }
+        excluded = []
         if case .aTimeLogger(let parsed, _) = loaded {
-            nesting = ATimeLoggerPreview(parsed, existingTypes: model.types).defaultNesting
+            nesting = ATimeLoggerPreview(parsed, existingTypes: model.types, calendar: model.calendar).defaultNesting
         }
         content = loaded
     }
@@ -98,7 +102,7 @@ public struct ImportSheet: View {
             VStack(alignment: .leading, spacing: 2) {
                 SectionLabel("Types")
                 ImportList(items: preview.rows) { row in
-                    typeRow(row, color: colors[row.name] ?? "#888888")
+                    typeRow(row, color: colors[row.name])
                 }
             }
             buttons {
@@ -114,37 +118,48 @@ public struct ImportSheet: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(isImporting)
+                .disabled(isImporting || preview.entryCount == 0)
             }
         }
     }
 
-    private func typeRow(_ row: ATimeLoggerPreview.Row, color: String) -> some View {
+    /// One type of the file: a box that decides whether it is imported, then what it is and where
+    /// it goes. A type that is left out is dimmed and says nothing about where it would go.
+    private func typeRow(_ row: ATimeLoggerPreview.Row, color: String?) -> some View {
         HStack(spacing: 12) {
+            Toggle("Import \(row.name)", isOn: includedBinding(row.name))
+                .toggleStyle(.checkbox)
+                .labelsHidden()
+                .disabled(isImporting)
             HStack(spacing: 8) {
-                TypeDot(color)
+                TypeDot(color ?? "#888888")
+                    .opacity(row.isIncluded ? 1 : 0.4)
                 Text(row.name).lineLimit(1).truncationMode(.tail)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(row.entryCount == 1 ? "1 entry" : "\(row.entryCount.formatted()) entries")
                 .monospacedDigit()
                 .frame(width: 100, alignment: .trailing)
-            Group {
-                switch row.placement {
-                case .existing:
-                    Text("existing").foregroundStyle(Theme.secondaryText)
-                case .topLevel:
-                    Text("top level").foregroundStyle(Theme.secondaryText)
-                case .nestable(let parent):
-                    Toggle("Nest under \(parent)", isOn: nestingBinding(row.name))
-                        .toggleStyle(.checkbox)
-                        .disabled(isImporting)
+            // A stack, not a Group: the column keeps its width when the row is left out and it is empty.
+            ZStack(alignment: .leading) {
+                if row.isIncluded {
+                    switch row.placement {
+                    case .existing:
+                        Text("existing").foregroundStyle(Theme.secondaryText)
+                    case .topLevel:
+                        Text("top level").foregroundStyle(Theme.secondaryText)
+                    case .nestable(let parent):
+                        Toggle("Nest under \(parent)", isOn: nestingBinding(row.name))
+                            .toggleStyle(.checkbox)
+                            .disabled(isImporting)
+                    }
                 }
             }
             .lineLimit(1)
-            .frame(width: 290, alignment: .leading)
+            .frame(width: 270, alignment: .leading)
         }
         .font(.system(size: 14))
+        .foregroundStyle(row.isIncluded ? Color.primary : Theme.secondaryText)
     }
 
     private func alreadyImportedView(_ parsed: ATimeLoggerImport, batch: ImportBatch) -> some View {
@@ -252,6 +267,14 @@ public struct ImportSheet: View {
         }
     }
 
+    private func includedBinding(_ name: String) -> Binding<Bool> {
+        Binding {
+            !excluded.contains(name)
+        } set: { on in
+            if on { excluded.remove(name) } else { excluded.insert(name) }
+        }
+    }
+
     private func nestingBinding(_ name: String) -> Binding<Bool> {
         Binding {
             nesting.contains(name)
@@ -263,7 +286,7 @@ public struct ImportSheet: View {
     // MARK: Importing
 
     private func applyATimeLogger(_ preview: ATimeLoggerPreview) {
-        let parsed = preview.file
+        let parsed = preview.selection
         let parents = preview.parents(nesting: nesting)
         let at = model.now()
         isImporting = true

@@ -39,7 +39,7 @@ private let export = """
     @Test func previewMarksExistingNestableAndTopLevelTypes() async throws {
         let work = try await store.createType(name: "work", parentID: nil, colorHex: "#2456C2")
         _ = try await store.createType(name: "Errands", parentID: work.id, colorHex: nil)
-        let preview = ATimeLoggerPreview(try parsed(), existingTypes: try await store.allTypes())
+        let preview = ATimeLoggerPreview(try parsed(), existingTypes: try await store.allTypes(), calendar: calendar)
 
         let placements = Dictionary(uniqueKeysWithValues: preview.rows.map { ($0.name, $0.placement) })
         #expect(placements["Work"] == .existing)
@@ -64,7 +64,7 @@ private let export = """
     @Test func predictedColorsMatchWhatTheStoreAssigns() async throws {
         _ = try await store.createType(name: "Work", parentID: nil, colorHex: "#2456C2")
         let file = try parsed()
-        let preview = ATimeLoggerPreview(file, existingTypes: try await store.allTypes())
+        let preview = ATimeLoggerPreview(file, existingTypes: try await store.allTypes(), calendar: calendar)
         let nesting = preview.defaultNesting
         let predicted = preview.colors(nesting: nesting)
 
@@ -76,6 +76,112 @@ private let export = """
         let byName = Dictionary(uniqueKeysWithValues: types.map { ($0.name, $0) })
         #expect(byName["Code review @ Work"]?.parentID == byName["Work"]?.id)
         #expect(byName["Running @ Sport"]?.parentID == byName["Sport"]?.id)
+    }
+
+    // MARK: Unchecked types
+
+    @Test func everyTypeStartsChecked() async throws {
+        let preview = ATimeLoggerPreview(try parsed(), existingTypes: [], calendar: calendar)
+        #expect(preview.rows.count == 6)
+        #expect(preview.rows.allSatisfy { $0.isIncluded })
+        #expect(preview.selection == preview.file)
+    }
+
+    @Test func anUncheckedTypeStaysListedButIsLeftOutOfTheNumbers() async throws {
+        let file = try parsed()
+        let all = ATimeLoggerPreview(file, existingTypes: [], calendar: calendar)
+        let preview = ATimeLoggerPreview(file, existingTypes: [], excluded: ["Work"], calendar: calendar)
+
+        // The list is the same list, in the same order, so a row can be checked again.
+        let names = preview.rows.map { $0.name }
+        let allNames = all.rows.map { $0.name }
+        #expect(names == allNames)
+        #expect(preview.rows.filter { !$0.isIncluded }.map(\.name) == ["Work"])
+        #expect(preview.rows.first { $0.name == "Work" }?.entryCount == 2)
+
+        #expect(preview.entryCount == 5)
+        #expect(preview.typesToCreate == 5)
+        #expect(preview.selection.entries.allSatisfy { $0.typeName != "Work" })
+        // Without Work the oldest entry is the one from January 19.
+        #expect(preview.yearSpan(calendar: calendar) == "2024")
+        #expect(preview.dateRange(calendar: calendar, locale: Locale(identifier: "en_US"))
+                == "Jan 19, 2024 to Feb 14, 2024")
+        #expect(preview.colors(nesting: [])["Work"] == nil)
+    }
+
+    @Test func aTypeCannotNestUnderANewParentThatIsLeftOut() async throws {
+        let file = try parsed()
+        let nesting = ATimeLoggerPreview(file, existingTypes: [], calendar: calendar).defaultNesting
+        #expect(nesting == ["Code review @ Work", "Running @ Sport"])
+
+        let preview = ATimeLoggerPreview(file, existingTypes: [], excluded: ["Sport"], calendar: calendar)
+        let placements = Dictionary(uniqueKeysWithValues: preview.rows.map { ($0.name, $0.placement) })
+        #expect(placements["Running @ Sport"] == .topLevel)
+        #expect(placements["Code review @ Work"] == .nestable(parent: "Work"))
+        // The box that was checked for it no longer counts, and no Sport type is asked for.
+        #expect(preview.parents(nesting: nesting) == ["Code review @ Work": "Work"])
+
+        _ = try await store.applyATimeLoggerImport(preview.selection, parents: preview.parents(nesting: nesting), at: Date())
+        let types = try await store.allTypes()
+        #expect(Set(types.map(\.name)) == ["Work", "Code review @ Work", "Reading", "Running @ Sport", "Gym @ Errands"])
+        #expect(types.first { $0.name == "Running @ Sport" }?.parentID == nil)
+    }
+
+    @Test func aTypeCanStillNestUnderAnExistingParentWhoseEntriesAreLeftOut() async throws {
+        let work = try await store.createType(name: "Work", parentID: nil, colorHex: "#2456C2")
+        let file = try parsed()
+        let preview = ATimeLoggerPreview(file, existingTypes: try await store.allTypes(), excluded: ["Work"],
+                                         calendar: calendar)
+        let rows = Dictionary(uniqueKeysWithValues: preview.rows.map { ($0.name, $0) })
+        #expect(rows["Work"]?.isIncluded == false)
+        #expect(rows["Code review @ Work"]?.placement == .nestable(parent: "Work"))
+
+        let nesting = preview.defaultNesting
+        _ = try await store.applyATimeLoggerImport(preview.selection, parents: preview.parents(nesting: nesting), at: Date())
+        let types = try await store.allTypes()
+        #expect(types.first { $0.name == "Code review @ Work" }?.parentID == work.id)
+        #expect(try await store.allEntries().filter { $0.typeID == work.id }.isEmpty)
+    }
+
+    @Test func aLeftOutChildIsNotAskedToNest() async throws {
+        let file = try parsed()
+        let nesting = ATimeLoggerPreview(file, existingTypes: [], calendar: calendar).defaultNesting
+        let preview = ATimeLoggerPreview(file, existingTypes: [], excluded: ["Running @ Sport"], calendar: calendar)
+        #expect(preview.parents(nesting: nesting) == ["Code review @ Work": "Work"])
+    }
+
+    @Test func predictedColorsMatchWhatTheStoreAssignsWithATypeLeftOut() async throws {
+        _ = try await store.createType(name: "Work", parentID: nil, colorHex: "#2456C2")
+        let file = try parsed()
+        // Reading comes before Sport in the file, so leaving it out moves every later color up.
+        let preview = ATimeLoggerPreview(file, existingTypes: try await store.allTypes(), excluded: ["reading"],
+                                         calendar: calendar)
+        let nesting = preview.defaultNesting
+        let predicted = preview.colors(nesting: nesting)
+        #expect(predicted["Reading"] == nil)
+
+        let batch = try await store.applyATimeLoggerImport(preview.selection, parents: preview.parents(nesting: nesting),
+                                                           at: Date())
+        #expect(batch.entryCount == preview.entryCount)
+        let types = try await store.allTypes()
+        #expect(!types.contains { $0.name == "Reading" })
+        #expect(types.count == 5)
+        for type in types {
+            #expect(predicted[type.name] == type.colorHex, "\(type.name)")
+        }
+    }
+
+    @Test func withEverythingUncheckedThereIsNothingToImport() async throws {
+        let file = try parsed()
+        let preview = ATimeLoggerPreview(file, existingTypes: [], excluded: Set(file.types.map(\.name)),
+                                         calendar: calendar)
+        #expect(preview.rows.count == 6)
+        #expect(preview.rows.allSatisfy { !$0.isIncluded })
+        #expect(preview.entryCount == 0)
+        #expect(preview.typesToCreate == 0)
+        #expect(preview.yearSpan(calendar: calendar) == "—")
+        #expect(preview.dateRange(calendar: calendar) == "")
+        #expect(preview.parents(nesting: preview.defaultNesting).isEmpty)
     }
 
     @Test func loadsAnATimeLoggerExport() async throws {

@@ -13,8 +13,12 @@ extension Store {
     /// Type names reuse existing types, ignoring case, and otherwise create types owned by the
     /// batch. `parents` maps a child type name to its parent's name and applies only to types this
     /// import creates; a parent named there that does not exist yet is created too.
+    ///
+    /// An import with no entries is refused, so a file with every type left out is not recorded
+    /// as imported. To import only some of a file's types, pass `ATimeLoggerImport.excluding`.
     public func applyATimeLoggerImport(_ imp: ATimeLoggerImport, parents: [String: String], at: Date) throws -> ImportBatch {
-        try write {
+        guard !imp.entries.isEmpty else { throw StoreError.importHasNoEntries }
+        return try write {
             if let existing = try db.query("SELECT \(Self.batchColumns) FROM import_batch WHERE file_sha256 = ?",
                                            [.text(imp.fileSHA256)], Self.importBatch).first {
                 throw StoreError.fileAlreadyImported(existing)

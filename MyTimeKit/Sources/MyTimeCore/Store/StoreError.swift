@@ -25,6 +25,8 @@ public enum StoreError: Error, Sendable, Hashable {
     /// This exact file (by SHA-256) was imported before.
     case fileAlreadyImported(ImportBatch)
     case importBatchNotFound(UUID)
+    /// An aTimeLogger import with no entries: nothing to add, so nothing is recorded.
+    case importHasNoEntries
     /// A CSV row for a new entry has neither an end nor a duration, so there is no way to know
     /// when it ended. Only rows built by hand can lack both; `MyTimeCSV.decode` never returns one.
     case missingDuration
