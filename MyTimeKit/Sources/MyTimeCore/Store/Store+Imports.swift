@@ -122,9 +122,10 @@ extension Store {
 
         // Colors go by the order the types were listed in (the file lists the most used first),
         // not by the order the rows have to be inserted in, so the main types get the first colors.
+        // Parents named only in `parents` are not in the file and come after its types.
         var usedColors = known.values.map(\.colorHex)
         var colorByKey: [String: String] = [:]
-        for name in creating {
+        for name in newNames + extraParents {
             let color = TypePalette.nextColor(used: usedColors)
             usedColors.append(color)
             colorByKey[Self.nameKey(name)] = color

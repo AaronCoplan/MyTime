@@ -116,6 +116,18 @@ private func makeImport(sha: String = "a1b2", _ entries: [(String, Int, Int)]) -
         #expect(work?.colorHex == "#E8892A")
     }
 
+    @Test func parentsNamedOnlyInTheMappingTakeColorsAfterTheFilesTypes() async throws {
+        let store = try Store(location: .inMemory)
+        // "Dev" is in neither the file nor the store; it is created as Coding's parent.
+        let imp = makeImport([("Work", 0, 10), ("Work", 20, 10), ("Coding", 40, 10)])
+        #expect(imp.types.map(\.name) == ["Work", "Coding"])
+        _ = try await store.applyATimeLoggerImport(imp, parents: ["Coding": "Dev"], at: t(0))
+        let types = try await store.allTypes()
+        let colors = Dictionary(uniqueKeysWithValues: types.map { ($0.name, $0.colorHex) })
+        #expect(colors == ["Work": "#2456C2", "Coding": "#E8892A", "Dev": "#0F8F84"])
+        #expect(types.first { $0.name == "Coding" }?.parentID == types.first { $0.name == "Dev" }?.id)
+    }
+
     @Test func tenThousandEntriesImportInOneTransaction() async throws {
         let dir = try TemporaryDirectory()
         let store = try Store(location: .file(dir.file("data.sqlite")))
