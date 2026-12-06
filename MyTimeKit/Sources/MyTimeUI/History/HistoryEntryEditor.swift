@@ -120,6 +120,7 @@ struct HistoryEntryEditor: View {
         field("Comment") {
             TextField("Comment", text: $draft.comment, prompt: Text("Add a comment"))
                 .textFieldStyle(.roundedBorder)
+                .withoutAutoFill()
                 .onSubmit { if canSave { onSave() } }
         }
         .frame(minWidth: 180, maxWidth: .infinity)

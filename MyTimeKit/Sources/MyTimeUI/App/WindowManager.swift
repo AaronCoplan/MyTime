@@ -16,11 +16,12 @@ final class WindowManager {
     }
 
     func showMain() {
-        if mainWindow == nil {
+        let isNew = mainWindow == nil
+        if isNew {
             let window = NSWindow(contentViewController: NSHostingController(rootView: makeMain()))
             window.title = "MyTime"
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-            window.setContentSize(NSSize(width: 1120, height: 760))
+            window.setContentSize(NSSize(width: 1200, height: 780))
             window.contentMinSize = NSSize(width: 820, height: 520)
             window.isReleasedWhenClosed = false
             window.center()
@@ -28,6 +29,9 @@ final class WindowManager {
             mainWindow = window
         }
         present(mainWindow)
+        // A new window puts the cursor in the first text field it finds. On Types that is the
+        // selected type's name, where a stray keystroke would rename it.
+        if isNew { mainWindow?.makeFirstResponder(nil) }
     }
 
     func showSettings() {

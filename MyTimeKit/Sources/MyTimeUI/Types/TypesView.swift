@@ -12,7 +12,8 @@ public struct TypesView: View {
     @State private var width: CGFloat = 1000
 
     /// Room for the list beside the detail; narrower windows stack them.
-    private static let sideBySideWidth: CGFloat = 460 + 24 + 340
+    /// The list needs about 540 points before a nested type's name fits beside its figures.
+    private static let sideBySideWidth: CGFloat = 540 + 24 + 340
 
     /// Entry counts and all-time totals, which the shared model does not keep.
     struct Figures: Sendable {
@@ -354,6 +355,7 @@ private struct TypeDetail: View {
                 .labelsHidden()
                 .textFieldStyle(.roundedBorder)
                 .controlSize(.large)
+                .withoutAutoFill()
                 .focused($nameFocused)
                 .onSubmit { commitName() }
                 .accessibilityLabel("Name")
