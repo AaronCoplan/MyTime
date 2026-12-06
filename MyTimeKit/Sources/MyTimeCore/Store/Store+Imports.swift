@@ -75,6 +75,11 @@ extension Store {
 
     /// Applies MyTime CSV rows in one transaction. Never deletes. Any failure rolls back
     /// everything and is reported as `StoreError.csvRow` with the row's line.
+    ///
+    /// Never starts or restarts a timer. A row with no end (an entry that was running when the
+    /// file was written) leaves the stored end of an existing entry exactly as it is; for a new
+    /// entry it ends at start plus the row's `durationSeconds`. A row that ends an entry still
+    /// running here is applied as `updateEntry` would apply it.
     public func applyCSVImport(_ rows: [CSVEntryRow]) throws -> CSVImportOutcome {
         try write { try applyCSVRows(rows) }
     }
@@ -141,39 +146,47 @@ extension Store {
         let insert = try db.prepare("""
             INSERT INTO entry (id, type_id, start_at, end_at, comment, approximate) VALUES (?, ?, ?, ?, ?, ?)
             """)
-        let update = try db.prepare("""
-            UPDATE entry SET type_id = ?, start_at = ?, end_at = ?, comment = ?, approximate = ? WHERE id = ?
-            """)
         defer {
             select.finalize()
             insert.finalize()
-            update.finalize()
         }
 
         for row in rows {
             do {
                 let type = try csvType(for: row, known: &known, newTypeNames: &outcome.newTypeNames)
                 let start = row.start.wholeSeconds
-                let end = row.end?.wholeSeconds
+                let existing = try row.id.flatMap { try select.query([.uuid($0)], Self.entry).first }
+
+                // An empty end says the entry was running when the file was written, which is
+                // no news about when it ended since: the store's end stands. A new entry ends
+                // when the file was written, so importing never starts a timer.
+                let end: Date?
+                if let rowEnd = row.end {
+                    end = rowEnd.wholeSeconds
+                } else if let existing {
+                    end = existing.end
+                } else if let seconds = row.durationSeconds {
+                    end = start.addingTimeInterval(TimeInterval(seconds))
+                } else {
+                    throw StoreError.missingDuration
+                }
                 if let end, end < start { throw StoreError.endBeforeStart }
 
-                let existing = try row.id.flatMap { try select.query([.uuid($0)], Self.entry).first }
                 if let existing {
                     if existing.typeID == type.id, existing.start == start, existing.end == end,
                        existing.comment == row.comment, existing.approximate == row.approximate {
                         outcome.unchangedEntries += 1
                         continue
                     }
-                    if end == nil, let running = try runningEntry(typeID: type.id), running.id != existing.id {
-                        throw StoreError.typeAlreadyRunning(type.id)
-                    }
-                    try update.run([.uuid(type.id), .date(start), .date(end), .text(row.comment),
-                                    .bool(row.approximate), .uuid(existing.id)])
+                    var updated = existing
+                    updated.typeID = type.id
+                    updated.start = start
+                    updated.end = end
+                    updated.comment = row.comment
+                    updated.approximate = row.approximate
+                    try applyUpdate(updated, replacing: existing)
                     outcome.updatedEntries += 1
                 } else {
-                    if end == nil, try runningEntry(typeID: type.id) != nil {
-                        throw StoreError.typeAlreadyRunning(type.id)
-                    }
                     try insert.run([.uuid(row.id ?? UUID()), .uuid(type.id), .date(start), .date(end),
                                     .text(row.comment), .bool(row.approximate)])
                     outcome.newEntries += 1
