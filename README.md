@@ -31,6 +31,18 @@ The build is signed ad hoc ("Sign to Run Locally"), so each rebuild is a new app
 is concerned. After replacing the copy in `/Applications`, turn "Open MyTime at login" off and on
 again, and choose the CSV folder again if Settings asks for it.
 
+## Importing from aTimeLogger
+
+Import… reads both CSV files aTimeLogger writes:
+
+- `type,start,finish,comment,tags`: entries are imported at the times the file gives, read in
+  this Mac's time zone.
+- `Activity type,Duration,From,To,…`: has dates and durations but no clock times, so each day is
+  laid out from 9:00 and its entries are marked approximate.
+
+Use the first when you can. Each type in the preview has a checkbox to leave it out, and Settings
+can undo an import.
+
 ## Where the data is
 
 `~/Library/Containers/io.github.aaroncoplan.MyTime/Data/Library/Application Support/MyTime/`
