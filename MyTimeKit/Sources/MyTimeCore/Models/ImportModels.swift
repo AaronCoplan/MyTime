@@ -48,12 +48,15 @@ public struct CSVImportOutcome: Hashable, Sendable {
     }
 }
 
-/// A parsed aTimeLogger export with clock times reconstructed. The export carries a date and a
-/// duration per entry but no time of day, so `start` and `end` are a plausible layout, not a record.
+/// A parsed aTimeLogger export. One kind of export gives each entry's start and finish times, and
+/// then `entries` are what was recorded. The other carries a date and a duration per entry but no
+/// time of day, and then `start` and `end` are a plausible layout, not a record.
 public struct ATimeLoggerImport: Hashable, Sendable {
     public struct TypeSummary: Hashable, Sendable {
         public var name: String
         public var entryCount: Int
+        /// Time covered by the type's entries. Entries of one type that overlap, which only a
+        /// file with clock times can have, are counted once.
         public var totalSeconds: Int
         /// Another type in this file that this one looks like a child of, if any.
         public var suggestedParentName: String?
@@ -95,9 +98,13 @@ public struct ATimeLoggerImport: Hashable, Sendable {
     public var crossMidnightCount: Int
     /// Entries that could not be placed on the dates the file gives them.
     public var dateMismatchCount: Int
+    /// Whether the file gave each entry's clock times. False when they were laid out from dates
+    /// and durations; the store marks those entries approximate.
+    public var hasClockTimes: Bool
 
     public init(fileName: String, fileSHA256: String, lineCount: Int, types: [TypeSummary], entries: [PlacedEntry],
-                firstDay: Date?, lastDay: Date?, crossMidnightCount: Int, dateMismatchCount: Int) {
+                firstDay: Date?, lastDay: Date?, crossMidnightCount: Int, dateMismatchCount: Int,
+                hasClockTimes: Bool = false) {
         self.fileName = fileName
         self.fileSHA256 = fileSHA256
         self.lineCount = lineCount
@@ -107,5 +114,6 @@ public struct ATimeLoggerImport: Hashable, Sendable {
         self.lastDay = lastDay
         self.crossMidnightCount = crossMidnightCount
         self.dateMismatchCount = dateMismatchCount
+        self.hasClockTimes = hasClockTimes
     }
 }

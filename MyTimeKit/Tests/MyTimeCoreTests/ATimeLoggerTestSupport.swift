@@ -29,6 +29,43 @@ enum ATimeLoggerFixture {
         return (bom ? self.bom : Data()) + Data(text.utf8)
     }
 
+    // MARK: The export with clock times
+
+    static let timedHeader = "type,start,finish,comment,tags"
+
+    struct TimedRow {
+        var type: String
+        var start: String
+        var finish: String
+        var comment: String = ""
+    }
+
+    /// `rows` newest first, as aTimeLogger writes them: CRLF, no byte order mark, no summary block.
+    static func timedExport(_ rows: [TimedRow], header: String = timedHeader, lineEnding: String = "\r\n") -> Data {
+        var lines = [header]
+        for r in rows {
+            lines.append(CSV.serialize([[r.type, r.start, r.finish, r.comment, ""]]).trimmingCharacters(in: .newlines))
+        }
+        return Data((lines.joined(separator: lineEnding) + lineEnding).utf8)
+    }
+
+    /// The export with clock times aTimeLogger would write for `schedule`: wall-clock times in the
+    /// calendar's zone, newest start first, the seconds left off when they are zero.
+    static func timedRows(for schedule: Schedule, calendar: Calendar) -> [TimedRow] {
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian)
+        f.timeZone = calendar.timeZone
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        func wallTime(_ seconds: Int) -> String {
+            let text = f.string(from: Date(timeIntervalSince1970: TimeInterval(seconds)))
+            return text.hasSuffix(":00") ? String(text.dropLast(3)) : text
+        }
+        return schedule.spans.sorted { $0.start > $1.start }.map {
+            TimedRow(type: $0.type, start: wallTime($0.start), finish: wallTime($0.end))
+        }
+    }
+
     static func duration(_ seconds: Int) -> String {
         String(format: "%02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
     }

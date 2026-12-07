@@ -125,7 +125,7 @@ import Testing
                 .init(line: 6, kind: .badDate(column: "From", value: "2024-02-30")),
                 .init(line: 6, kind: .badDate(column: "To", value: "01/02/2024")),
                 .init(line: 7, kind: .toBeforeFrom),
-                .init(line: 8, kind: .missingColumns(found: 2)),
+                .init(line: 8, kind: .missingColumns(found: 2, expected: 4)),
                 .init(line: 9, kind: .badDate(column: "From", value: "yesterday")),
             ])
             #expect(error.description.hasPrefix("Line 3: invalid duration"))

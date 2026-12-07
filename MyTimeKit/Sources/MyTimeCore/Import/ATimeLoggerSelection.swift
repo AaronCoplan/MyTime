@@ -32,7 +32,9 @@ extension ATimeLoggerImport {
             result.entries = entries.filter { !isExcluded($0.typeName) }
         }
         result.firstDay = result.entries.map(\.start).min().map { calendar.startOfDay(for: $0) }
-        result.lastDay = result.entries.map(\.end).max().map { calendar.startOfDay(for: $0) }
+        // An entry that stops at midnight has no time on the next day.
+        result.lastDay = result.entries.map { $0.end > $0.start ? $0.end.addingTimeInterval(-1) : $0.end }.max()
+            .map { calendar.startOfDay(for: $0) }
         return result
     }
 }

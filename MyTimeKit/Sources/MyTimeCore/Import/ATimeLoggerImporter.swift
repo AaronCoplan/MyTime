@@ -9,13 +9,16 @@ public struct ATimeLoggerImportError: Error, Hashable, Sendable, CustomStringCon
             case malformedCSV(CSVError.Kind)
             case wrongHeader
             case noEntries
-            /// Fewer than the four columns an entry needs.
-            case missingColumns(found: Int)
+            /// Fewer columns than an entry needs: four with dates and durations, three with clock times.
+            case missingColumns(found: Int, expected: Int)
             case emptyTypeName
             case badDuration(String)
             /// `column` is `From` or `To`.
             case badDate(column: String, value: String)
             case toBeforeFrom
+            /// `column` is `start` or `finish`, in an export with clock times.
+            case badTime(column: String, value: String)
+            case finishBeforeStart
             /// A row shaped like an entry after the separator line or summary block, where
             /// entries have ended.
             case entryAfterEnd
@@ -36,11 +39,14 @@ public struct ATimeLoggerImportError: Error, Hashable, Sendable, CustomStringCon
             case .malformedCSV(.unterminatedQuote): "unterminated quoted field"
             case .wrongHeader: "not an aTimeLogger export"
             case .noEntries: "no entries"
-            case let .missingColumns(found): "\(found) columns, expected at least 4"
+            case let .missingColumns(found, expected): "\(found) columns, expected at least \(expected)"
             case .emptyTypeName: "empty activity type"
             case let .badDuration(value): "invalid duration \"\(value)\""
             case let .badDate(column, value): "invalid \(column) date \"\(value)\""
             case .toBeforeFrom: "To date is before From date"
+            case let .badTime(column, value):
+                value.trimmingCharacters(in: .whitespaces).isEmpty ? "no \(column) time" : "invalid \(column) time \"\(value)\""
+            case .finishBeforeStart: "finish is before start"
             case .entryAfterEnd: "entry after the end of the entries"
             }
             return "Line \(line): \(what)"
@@ -57,25 +63,35 @@ public struct ATimeLoggerImportError: Error, Hashable, Sendable, CustomStringCon
     public var description: String { issues.map(\.description).joined(separator: "\n") }
 }
 
-/// Reads an aTimeLogger CSV export and lays its entries out on the clock.
+/// Reads an aTimeLogger CSV export. aTimeLogger writes two kinds.
 ///
-/// The export has a date and a duration per entry but no time of day. It lists entries newest
-/// first and, within a day, by start time descending across all types; that order is the only
-/// clue to how entries of different types interleaved. See `ATimeLoggerLayout` for the method.
+/// One has a start and a finish time per entry (`type,start,finish,…`); its entries are imported
+/// as recorded. See `ATimeLoggerImporter.readTimedEntries`.
+///
+/// The other has a date and a duration per entry but no time of day (`Activity type,Duration,
+/// From,To,…`), and its entries have to be laid out on the clock. It lists entries newest first
+/// and, within a day, by start time descending across all types; that order is the only clue to
+/// how entries of different types interleaved. See `ATimeLoggerLayout` for the method.
 public enum ATimeLoggerImporter {
     static let requiredColumns = ["activity type", "duration", "from", "to"]
 
     /// Lenient about the shape of the file (BOM or not, CRLF or LF, missing trailing columns),
     /// strict about rows: every row that cannot be understood is reported, with its line.
-    /// `calendar` supplies the time zone that From and To dates are read in; `anchorHour` is the
-    /// preferred wall-clock hour for the first entry of each day.
+    /// `calendar` supplies the time zone that the file's dates and wall-clock times are read in.
+    /// `anchorHour` matters only to a file without clock times: it is the preferred hour for the
+    /// first entry of each day.
     public static func parse(_ data: Data, fileName: String, calendar: Calendar, anchorHour: Int = 9) throws
         -> ATimeLoggerImport
     {
         guard let text = data.utf8TextDroppingBOM else {
             throw ATimeLoggerImportError(issues: [.init(line: 1, kind: .notUTF8)])
         }
-        let sources = try readEntries(text)
+        let rows = try records(text)
+        if headerNames(rows).starts(with: timedColumns) {
+            return timedImport(try readTimedEntries(rows, zone: calendar.timeZone), data: data, text: text,
+                               fileName: fileName, zone: calendar.timeZone)
+        }
+        let sources = try readEntries(rows)
 
         // Store type names are unique ignoring case, so types are grouped the same way here;
         // otherwise two spellings could be laid out to overlap and then merge into one type.
@@ -147,17 +163,25 @@ public enum ATimeLoggerImporter {
     /// the summary block's own header, whichever comes first; a row after that which still looks
     /// like an entry is an error.
     static func readEntries(_ text: String) throws -> [SourceEntry] {
-        let records: [CSV.Record]
+        try readEntries(records(text))
+    }
+
+    /// The file's records from the header on: blank lines before it are dropped.
+    static func records(_ text: String) throws -> ArraySlice<CSV.Record> {
         do {
-            records = try CSV.records(text)
+            return try CSV.records(text).drop { $0.fields == [""] }
         } catch let error as CSVError {
             throw ATimeLoggerImportError(issues: [.init(line: error.line, kind: .malformedCSV(error.kind))])
         }
-        let rows = records.drop { $0.fields == [""] }
-        guard let header = rows.first,
-              header.fields.count >= 4,
-              header.fields.prefix(4).map({ $0.trimmingCharacters(in: .whitespaces).lowercased() }) == requiredColumns
-        else {
+    }
+
+    /// The header's column names, trimmed and in lower case.
+    static func headerNames(_ rows: ArraySlice<CSV.Record>) -> [String] {
+        rows.first?.fields.map { $0.trimmingCharacters(in: .whitespaces).lowercased() } ?? []
+    }
+
+    static func readEntries(_ rows: ArraySlice<CSV.Record>) throws -> [SourceEntry] {
+        guard let header = rows.first, headerNames(rows).starts(with: requiredColumns) else {
             throw ATimeLoggerImportError(issues: [.init(line: rows.first?.line ?? 1, kind: .wrongHeader)])
         }
 
@@ -182,7 +206,7 @@ public enum ATimeLoggerImporter {
                 continue
             }
             guard f.count >= 4 else {
-                issues.append(.init(line: line, kind: .missingColumns(found: f.count)))
+                issues.append(.init(line: line, kind: .missingColumns(found: f.count, expected: 4)))
                 continue
             }
             let before = issues.count
@@ -250,11 +274,14 @@ public enum ATimeLoggerImporter {
 
     // MARK: Type summaries and suggested parents
 
-    /// `intervalsByType` holds each type's placed entries in start order; they never overlap.
-    static func summarize(typeNames: [String], intervalsByType: [[(start: Int, end: Int)]])
+    /// `intervalsByType` holds the time each type covers, in start order and free of overlaps:
+    /// its placed entries, or their union when the file's own times make some of them overlap.
+    /// `entryCounts` is given in that second case, where a type has more entries than intervals.
+    static func summarize(typeNames: [String], intervalsByType: [[(start: Int, end: Int)]], entryCounts: [Int]? = nil)
         -> [ATimeLoggerImport.TypeSummary]
     {
         let count = typeNames.count
+        let entryCounts = entryCounts ?? intervalsByType.map(\.count)
         let totals = intervalsByType.map { $0.reduce(0) { $0 + ($1.end - $1.start) } }
         let indexByKey = Dictionary(typeNames.enumerated().map { ($1.lowercased(), $0) }, uniquingKeysWith: { a, _ in a })
 
@@ -294,11 +321,11 @@ public enum ATimeLoggerImporter {
 
         return (0..<count)
             .sorted {
-                (intervalsByType[$0].count, totals[$0], typeNames[$1].lowercased())
-                    > (intervalsByType[$1].count, totals[$1], typeNames[$0].lowercased())
+                (entryCounts[$0], totals[$0], typeNames[$1].lowercased())
+                    > (entryCounts[$1], totals[$1], typeNames[$0].lowercased())
             }
             .map {
-                ATimeLoggerImport.TypeSummary(name: typeNames[$0], entryCount: intervalsByType[$0].count,
+                ATimeLoggerImport.TypeSummary(name: typeNames[$0], entryCount: entryCounts[$0],
                                               totalSeconds: totals[$0], suggestedParentName: final[$0].map { typeNames[$0] })
             }
     }

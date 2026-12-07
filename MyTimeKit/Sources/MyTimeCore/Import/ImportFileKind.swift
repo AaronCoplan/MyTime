@@ -17,6 +17,8 @@ public func detectImportFileKind(_ data: Data) -> ImportFileKind {
     else { return .unknown }
     let names = fields.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
     if names == MyTimeCSV.header { return .myTime }
-    if names.count >= 4, Array(names.prefix(4)) == ATimeLoggerImporter.requiredColumns { return .aTimeLogger }
+    if names.starts(with: ATimeLoggerImporter.requiredColumns) || names.starts(with: ATimeLoggerImporter.timedColumns) {
+        return .aTimeLogger
+    }
     return .unknown
 }

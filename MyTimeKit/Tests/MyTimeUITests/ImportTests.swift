@@ -200,6 +200,42 @@ private let export = """
         #expect(file.entries.count == 7)
     }
 
+    /// The export that gives start and finish times goes through the same preview, checkboxes
+    /// and all, and its entries are imported at those times.
+    @Test func loadsAnExportWithClockTimes() async throws {
+        let timed = "type,start,finish,comment,tags\r\n"
+            + "Work,2024-02-14T14:05,2024-02-14T18:20:41,,\r\n"
+            + "Code review @ Work,2024-02-14T09:30:00,2024-02-14T10:15:00,,\r\n"
+            + "Work,2024-02-14T09:00:05,2024-02-14T12:00:00,,\r\n"
+            + "Errands,2024-02-13T08:00:00,2024-02-13T08:12:00,,\r\n"
+        let url = try write(timed, "report.csv")
+        guard case .aTimeLogger(let file, let batch) = await ImportContent.load(url, store: store, calendar: calendar) else {
+            Issue.record("expected an aTimeLogger preview")
+            return
+        }
+        #expect(batch == nil)
+        #expect(file.hasClockTimes)
+        #expect(file.lineCount == 5)
+
+        let preview = ATimeLoggerPreview(file, existingTypes: [], excluded: ["Errands"], calendar: calendar)
+        #expect(preview.rows.map(\.name) == ["Work", "Code review @ Work", "Errands"])
+        #expect(preview.rows.map(\.isIncluded) == [true, true, false])
+        #expect(preview.rows[1].placement == .nestable(parent: "Work"))
+        #expect(preview.entryCount == 3)
+        #expect(preview.typesToCreate == 2)
+        #expect(preview.dateRange(calendar: calendar, locale: Locale(identifier: "en_US")) == "Feb 14, 2024")
+
+        _ = try await store.applyATimeLoggerImport(preview.selection, parents: preview.parents(nesting: preview.defaultNesting),
+                                                   at: Date())
+        let entries = try await store.allEntries().sorted { $0.start < $1.start }
+        let wallTimes = Date.FormatStyle(locale: Locale(identifier: "en_GB"), calendar: calendar, timeZone: calendar.timeZone)
+            .hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).second(.twoDigits)
+        #expect(entries.map { $0.start.formatted(wallTimes) } == ["09:00:05", "09:30:00", "14:05:00"])
+        #expect(entries.compactMap { $0.end?.formatted(wallTimes) } == ["12:00:00", "10:15:00", "18:20:41"])
+        #expect(entries.allSatisfy { !$0.approximate })
+        #expect(try await store.allTypes().map(\.name).sorted() == ["Code review @ Work", "Work"])
+    }
+
     @Test func knowsWhenAnExportWasImportedBefore() async throws {
         let url = try write(export, "export.csv")
         let imported = try await store.applyATimeLoggerImport(try parsed(), parents: [:], at: Date())

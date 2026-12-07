@@ -8,7 +8,8 @@ extension Store {
         }
     }
 
-    /// Adds every entry of an aTimeLogger export as one undoable batch, in one transaction.
+    /// Adds every entry of an aTimeLogger export as one undoable batch, in one transaction. The
+    /// entries are marked approximate unless the file gave their clock times.
     ///
     /// Type names reuse existing types, ignoring case, and otherwise create types owned by the
     /// batch. `parents` maps a child type name to its parent's name and applies only to types this
@@ -34,7 +35,7 @@ extension Store {
 
             try db.withStatement("""
                 INSERT INTO entry (id, type_id, start_at, end_at, comment, approximate, import_batch_id)
-                VALUES (?, ?, ?, ?, ?, 1, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """) { insert in
                 for placed in imp.entries {
                     guard let typeID = typeIDs[Self.nameKey(placed.typeName)] else {
@@ -42,7 +43,7 @@ extension Store {
                         preconditionFailure("unresolved type \(placed.typeName)")
                     }
                     try insert.run([.uuid(UUID()), .uuid(typeID), .date(placed.start), .date(placed.end),
-                                    .text(placed.comment), .uuid(batch.id)])
+                                    .text(placed.comment), .bool(!imp.hasClockTimes), .uuid(batch.id)])
                 }
             }
             return batch
