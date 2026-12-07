@@ -1,0 +1,235 @@
+import AppKit
+import Carbon.HIToolbox
+import SwiftUI
+
+/// The window the panel lives in. A borderless window refuses key status by default; this one
+/// takes it. Because it is a non-activating panel it can be key while another app stays active,
+/// so the number keys work the moment the panel opens and the user's own app keeps its place
+/// when it closes. (A popover cannot do this: it only takes keys once the whole app is active,
+/// and macOS does not let a background app activate itself from a global shortcut.)
+private final class PanelWindow: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    /// Keys nothing in the panel wants would otherwise make the system beep.
+    override func keyDown(with event: NSEvent) {}
+}
+
+/// Shows the panel under the menu bar item and handles its keyboard shortcuts.
+@MainActor
+final class PanelController: NSObject, NSWindowDelegate {
+    private let window: PanelWindow
+    private let host: NSHostingController<AnyView>
+    /// Off while the panel is hidden, so its clocks stop ticking.
+    private let presence: ScreenPresence
+    private let model: AppModel
+    private let anchor: () -> NSStatusBarButton?
+    private var keyMonitor: Any?
+    private var outsideClickMonitor: Any?
+    private var sizeObservation: NSKeyValueObservation?
+    /// When the panel last closed because focus went elsewhere, in system uptime.
+    private var dismissedAt: TimeInterval = 0
+
+    private static let cornerRadius: CGFloat = 12
+    /// Space between the menu bar and the top of the panel.
+    private static let gap: CGFloat = 5
+
+    init(model: AppModel, content: some View, anchor: @escaping () -> NSStatusBarButton?) {
+        self.model = model
+        self.anchor = anchor
+        // A solid background, not a translucent material: over a dark window the popover material
+        // turns mid-gray in light appearance and the secondary text loses its contrast.
+        let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+        let presence = ScreenPresence()
+        self.presence = presence
+        host = NSHostingController(rootView: AnyView(OnScreenRoot(
+            presence: presence,
+            content: content
+                .background(Theme.windowBackground)
+                .clipShape(shape)
+                .overlay(shape.strokeBorder(Theme.hairline, lineWidth: 1))
+        )))
+        // The non-activating style has to be there from the start; adding it later does not take.
+        window = PanelWindow(contentRect: NSRect(x: 0, y: 0, width: 340, height: 200),
+                             styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
+                             backing: .buffered, defer: true)
+        super.init()
+
+        // The panel follows the SwiftUI content's own size as timers and types come and go.
+        host.sizingOptions = .preferredContentSize
+
+        window.contentView = host.view
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = true
+        window.level = .popUpMenu
+        // Visible on every Space and over full-screen apps, like a menu.
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+        window.isMovable = false
+        window.hidesOnDeactivate = false
+        window.isReleasedWhenClosed = false
+        window.animationBehavior = .none
+        window.delegate = self
+        window.setAccessibilityTitle("MyTime timers")
+
+        sizeObservation = host.observe(\.preferredContentSize) { [weak self] _, _ in
+            Task { @MainActor in self?.contentSizeChanged() }
+        }
+    }
+
+    var isShown: Bool { window.isVisible }
+
+    func toggle() {
+        if isShown {
+            close()
+        } else if ProcessInfo.processInfo.systemUptime - dismissedAt > 0.3 {
+            // Pressing the menu bar item while the panel is open first takes focus away, which
+            // closes it; without this check the same click would then open it again.
+            show()
+        }
+    }
+
+    func show() {
+        guard !isShown else { return }
+        // Before laying out, so the panel opens with the current time rather than the time it closed at.
+        presence.isOnScreen = true
+        place()
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(host.view)
+        installMonitors()
+        anchor()?.highlight(true)
+        Log.note("panel shown, key \(window.isKeyWindow), frame \(window.frame)")
+    }
+
+    func close() {
+        guard isShown else { return }
+        removeMonitors()
+        window.orderOut(nil)
+        presence.isOnScreen = false
+        anchor()?.highlight(false)
+        Log.note("panel closed")
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        guard isShown else { return }
+        dismissedAt = ProcessInfo.processInfo.systemUptime
+        close()
+    }
+
+    // MARK: Size and position
+
+    private func contentSizeChanged() {
+        guard isShown else { return }
+        place()
+    }
+
+    /// Sizes the window to its content and hangs it under the menu bar item, kept on screen.
+    private func place() {
+        host.view.layoutSubtreeIfNeeded()
+        var size = host.preferredContentSize
+        if size.width < 1 || size.height < 1 { size = host.view.fittingSize }
+        guard size.width >= 1, size.height >= 1 else { return }
+
+        let button = anchor()
+        let screen = button?.window?.screen ?? NSScreen.main
+        var anchorRect = NSRect.zero
+        if let button, let buttonWindow = button.window {
+            anchorRect = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
+        } else if let screen {
+            // No menu bar item to hang from: top right, where it would have been.
+            anchorRect = NSRect(x: screen.frame.maxX - 40, y: screen.visibleFrame.maxY, width: 0, height: 0)
+        }
+        let frame = Self.frame(size: size, under: anchorRect, on: screen?.frame, gap: Self.gap)
+        window.setFrame(frame, display: true)
+        window.invalidateShadow()
+    }
+
+    /// Centered under `anchor`, pulled inside `screen` when it would otherwise hang off an edge.
+    nonisolated static func frame(size: NSSize, under anchor: NSRect, on screen: NSRect?, gap: CGFloat) -> NSRect {
+        var x = anchor.midX - size.width / 2
+        var top = anchor.minY - gap
+        if let screen {
+            let margin: CGFloat = 8
+            x = min(max(x, screen.minX + margin), max(screen.minX + margin, screen.maxX - size.width - margin))
+            top = min(top, screen.maxY - gap)
+            top = max(top, min(screen.maxY - gap, screen.minY + margin + size.height))
+        }
+        return NSRect(x: x.rounded(), y: (top - size.height).rounded(), width: size.width, height: size.height)
+    }
+
+    // MARK: Keys and clicks
+
+    private func installMonitors() {
+        if keyMonitor == nil {
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self else { return event }
+                return self.handle(event) ? nil : event
+            }
+        }
+        if outsideClickMonitor == nil {
+            // A click in another app usually takes key status away, which already closes the
+            // panel; this covers the places where it does not, such as the desktop or the menu bar.
+            outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+                Task { @MainActor in self?.close() }
+            }
+        }
+    }
+
+    private func removeMonitors() {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        if let outsideClickMonitor { NSEvent.removeMonitor(outsideClickMonitor) }
+        keyMonitor = nil
+        outsideClickMonitor = nil
+    }
+
+    /// What a key press in the panel does.
+    enum KeyAction: Equatable {
+        case close
+        /// Toggle the type at this position in `AppModel.displayTypes`; `exclusive` starts it alone.
+        case toggle(index: Int, exclusive: Bool)
+        /// A key the panel handles, held down: the repeats are dropped, quietly.
+        case ignore
+        /// Not the panel's key.
+        case pass
+    }
+
+    /// Esc closes; 1 to 9 toggle the type in that position, and with Option start it alone.
+    /// Holding a key does not repeat it, so a held 1 cannot start and stop a timer over and over.
+    nonisolated static func keyAction(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, isRepeat: Bool,
+                                      typeCount: Int) -> KeyAction {
+        let modifiers = modifiers.intersection(.deviceIndependentFlagsMask)
+        if keyCode == UInt16(kVK_Escape) { return isRepeat ? .ignore : .close }
+        guard modifiers.isDisjoint(with: [.command, .control]),
+              let digit = digit(forKeyCode: keyCode), digit >= 1, digit <= typeCount else { return .pass }
+        return isRepeat ? .ignore : .toggle(index: digit - 1, exclusive: modifiers.contains(.option))
+    }
+
+    private func handle(_ event: NSEvent) -> Bool {
+        guard isShown, event.window === window else { return false }
+        let types = model.displayTypes
+        switch Self.keyAction(keyCode: event.keyCode, modifiers: event.modifierFlags, isRepeat: event.isARepeat,
+                              typeCount: types.count) {
+        case .close:
+            close()
+        case .toggle(let index, let exclusive):
+            model.toggle(types[index].id, exclusive: exclusive)
+        case .ignore:
+            break
+        case .pass:
+            return false
+        }
+        return true
+    }
+
+    /// Key codes rather than characters, so Option (which changes the character typed) still works.
+    nonisolated static func digit(forKeyCode code: UInt16) -> Int? {
+        let table: [Int: Int] = [
+            kVK_ANSI_1: 1, kVK_ANSI_2: 2, kVK_ANSI_3: 3, kVK_ANSI_4: 4, kVK_ANSI_5: 5,
+            kVK_ANSI_6: 6, kVK_ANSI_7: 7, kVK_ANSI_8: 8, kVK_ANSI_9: 9,
+            kVK_ANSI_Keypad1: 1, kVK_ANSI_Keypad2: 2, kVK_ANSI_Keypad3: 3, kVK_ANSI_Keypad4: 4,
+            kVK_ANSI_Keypad5: 5, kVK_ANSI_Keypad6: 6, kVK_ANSI_Keypad7: 7, kVK_ANSI_Keypad8: 8,
+            kVK_ANSI_Keypad9: 9,
+        ]
+        return table[Int(code)]
+    }
+}
