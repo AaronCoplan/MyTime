@@ -20,30 +20,54 @@ Requires macOS 27 on a Mac with Apple silicon.
 3. Open System Settings → Privacy & Security, scroll down to Security and click Open Anyway. The
    button is there for about an hour after step 2.
 
-The app has no Dock icon: look for it in the menu bar.
+The app has no Dock icon: look for it in the menu bar. To build it yourself instead, see
+[Build from source](#build-from-source).
 
 To update, quit MyTime and replace the app with the new version. Your data is not inside the app
 (see [Where the data is](#where-the-data-is)), so it stays. Each version is a new app as far as
 macOS is concerned: allow it again as above, turn "Open MyTime at login" off and on again, and
 choose the CSV folder again if Settings asks for it.
 
-## Build and run
+## Build from source
 
-Building needs Xcode 27. Build the Release configuration and copy the app to `/Applications`:
+You need macOS 27 and Xcode 27 (the full app, not only the command line tools). Nothing else is
+downloaded: the project has no dependencies.
 
-```
-xcodebuild -project MyTime.xcodeproj -scheme MyTime -configuration Release \
-  -derivedDataPath build/DerivedData build
-cp -R build/DerivedData/Build/Products/Release/MyTime.app /Applications/
-open /Applications/MyTime.app
-```
+1. Get the code and build the Release configuration:
 
-Or open `MyTime.xcodeproj` in Xcode and run the `MyTime` scheme. The app has no Dock icon: look
-for it in the menu bar, or press ⌃⌥Space to open the panel from anywhere. Right-click the menu
-bar item for Open MyTime, Settings and Quit. Opening the app again while it is running brings
-its window forward.
+   ```
+   git clone https://github.com/AaronCoplan/MyTime.git
+   cd MyTime
+   xcodebuild -project MyTime.xcodeproj -scheme MyTime -configuration Release \
+     -derivedDataPath build/DerivedData build
+   ```
 
-The build is signed ad hoc ("Sign to Run Locally"), so each rebuild is a new app as far as macOS
+   It ends with `** BUILD SUCCEEDED **`. If `xcodebuild` says it requires Xcode, point it at
+   Xcode with `sudo xcode-select -s /Applications/Xcode.app` and run it again.
+
+2. If an older copy of MyTime is running, quit it: right-click its menu bar item and choose Quit.
+
+3. Install the app and open it:
+
+   ```
+   rm -rf /Applications/MyTime.app
+   cp -R build/DerivedData/Build/Products/Release/MyTime.app /Applications/
+   open /Applications/MyTime.app
+   ```
+
+A copy you build yourself opens without the Privacy & Security step. To update it later, run
+`git pull` in the `MyTime` folder and repeat the build and the install. Your data is not inside
+the app (see [Where the data is](#where-the-data-is)), so replacing the app leaves it alone.
+
+Or open `MyTime.xcodeproj` in Xcode and run the `MyTime` scheme.
+
+## Using it
+
+The app has no Dock icon: look for it in the menu bar, or press ⌃⌥Space to open the panel from
+anywhere. Right-click the menu bar item for Open MyTime, Settings and Quit. Opening the app again
+while it is running brings its window forward.
+
+The build is signed ad hoc ("Sign to Run Locally"), so each build is a new app as far as macOS
 is concerned. After replacing the copy in `/Applications`, turn "Open MyTime at login" off and on
 again, and choose the CSV folder again if Settings asks for it.
 
