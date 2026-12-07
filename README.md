@@ -9,11 +9,27 @@ network entitlement, and it uses no third-party code.
 - History, reports, CSV export and import, a one-time import from aTimeLogger, an automatic CSV
   copy, and a daily database backup.
 
-Requires macOS 27 and Xcode 27.
+Requires macOS 27 on a Mac with Apple silicon.
+
+## Install
+
+1. Download `MyTime-<version>.zip` from the
+   [latest release](https://github.com/AaronCoplan/MyTime/releases/latest), unzip it and move
+   `MyTime.app` to `/Applications`.
+2. Open it. The app is not notarized by Apple, so macOS refuses the first time.
+3. Open System Settings → Privacy & Security, scroll down to Security and click Open Anyway. The
+   button is there for about an hour after step 2.
+
+The app has no Dock icon: look for it in the menu bar.
+
+To update, quit MyTime and replace the app with the new version. Your data is not inside the app
+(see [Where the data is](#where-the-data-is)), so it stays. Each version is a new app as far as
+macOS is concerned: allow it again as above, turn "Open MyTime at login" off and on again, and
+choose the CSV folder again if Settings asks for it.
 
 ## Build and run
 
-For everyday use, build the Release configuration and copy the app to `/Applications`:
+Building needs Xcode 27. Build the Release configuration and copy the app to `/Applications`:
 
 ```
 xcodebuild -project MyTime.xcodeproj -scheme MyTime -configuration Release \
@@ -83,3 +99,7 @@ build/DerivedData/Build/Products/Debug/MyTime.app/Contents/MacOS/MyTime \
 - `-MyTimeOpen panel|history|reports|types|settings`: open that at launch.
 - `-MyTimeImport <path>`: open the import sheet for a file inside the app's container.
 - `-MyTimeDebugLog YES`: print what the app shell is doing to standard error.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
