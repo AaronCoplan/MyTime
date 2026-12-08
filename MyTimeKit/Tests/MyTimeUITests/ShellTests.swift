@@ -9,9 +9,11 @@ import Testing
     private let start = Date(timeIntervalSince1970: 1_800_000_000)
     private let coding = ActivityType(name: "Coding @ Work", parentID: UUID(), colorHex: "#E8892A")
 
-    private func label(elapsed: Int, running: Int, display: AppSettings.MenuBarDisplay) -> MenuBarLabel {
+    private func label(elapsed: Int, running: Int, display: AppSettings.MenuBarDisplay,
+                       showsSeconds: Bool = false) -> MenuBarLabel {
         MenuBarLabel.make(latest: (coding, Entry(typeID: coding.id, start: start)), runningCount: running,
-                          display: display, now: start.addingTimeInterval(TimeInterval(elapsed)))
+                          display: display, showsSeconds: showsSeconds,
+                          now: start.addingTimeInterval(TimeInterval(elapsed)))
     }
 
     @Test func nothingRunningShowsOnlyTheRing() {
@@ -51,6 +53,33 @@ import Testing
 
     @Test func aStartInTheFutureReadsAsZero() {
         #expect(label(elapsed: -30, running: 1, display: .timeOnly).title == "0:00")
+        #expect(label(elapsed: -30, running: 1, display: .timeOnly, showsSeconds: true).title == "0:00:00")
+    }
+
+    @Test func secondsAreShownWhenAskedFor() {
+        let both = label(elapsed: 42 * 60 + 10, running: 2, display: .nameAndTime, showsSeconds: true)
+        #expect(both.title == "Coding @ Work 0:42:10 +1")
+        #expect(both.accessibilityLabel == "MyTime, Coding @ Work 0:42:10, 2 timers running")
+        #expect(label(elapsed: 34, running: 1, display: .timeOnly, showsSeconds: true).title == "0:00:34")
+    }
+
+    @Test func withSecondsTheNextChangeIsTheNextSecond() {
+        #expect(label(elapsed: 42 * 60 + 10, running: 1, display: .nameAndTime, showsSeconds: true).secondsUntilChange == 1)
+        #expect(label(elapsed: 42 * 60, running: 1, display: .timeOnly, showsSeconds: true).secondsUntilChange == 1)
+    }
+
+    @Test func iconOnlyNeverNeedsATickEvenWithSeconds() {
+        let iconOnly = label(elapsed: 42 * 60, running: 1, display: .iconOnly, showsSeconds: true)
+        #expect(iconOnly.title == "")
+        #expect(iconOnly.secondsUntilChange == nil)
+    }
+
+    @Test func theWaitEndsOnTheTimersOwnSecond() {
+        #expect(StatusItemController.wait(forSeconds: 1, sinceStart: 34) == 1)
+        #expect(StatusItemController.wait(forSeconds: 1, sinceStart: 34.25) == 0.75)
+        #expect(StatusItemController.wait(forSeconds: 50, sinceStart: 2530.5) == 49.5)
+        // A start in the future is checked again within the second or the minute.
+        #expect(StatusItemController.wait(forSeconds: 60, sinceStart: -30.25) == 59.25)
     }
 }
 
@@ -156,6 +185,7 @@ import Testing
         let scratch = Scratch()
         let settings = AppSettings(defaults: scratch.defaults)
         #expect(settings.menuBarDisplay == .nameAndTime)
+        #expect(settings.menuBarShowsSeconds == false)
         #expect(settings.panelHotKey == .defaultPanel)
         #expect(settings.stopAllHotKey == nil)
         #expect(settings.autoExportEnabled == false)
@@ -167,6 +197,7 @@ import Testing
         let settings = AppSettings(defaults: scratch.defaults)
         let stop = HotKey(keyCode: UInt32(kVK_ANSI_S), carbonModifiers: UInt32(controlKey | cmdKey), keyLabel: "S")
         settings.menuBarDisplay = .timeOnly
+        settings.menuBarShowsSeconds = true
         settings.stopAllHotKey = stop
         settings.backupKeepCount = 90
         settings.autoExportEnabled = true
@@ -174,6 +205,7 @@ import Testing
 
         let relaunched = AppSettings(defaults: scratch.defaults)
         #expect(relaunched.menuBarDisplay == .timeOnly)
+        #expect(relaunched.menuBarShowsSeconds)
         #expect(relaunched.stopAllHotKey == stop)
         #expect(relaunched.backupKeepCount == 90)
         #expect(relaunched.autoExportEnabled)

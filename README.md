@@ -67,6 +67,9 @@ The app has no Dock icon: look for it in the menu bar, or press ⌃⌥Space to o
 anywhere. Right-click the menu bar item for Open MyTime, Settings and Quit. Opening the app again
 while it is running brings its window forward.
 
+The menu bar item shows the latest timer and how long it has run in hours and minutes (`0:42`).
+Settings can add seconds (`0:42:10`).
+
 The build is signed ad hoc ("Sign to Run Locally"), so each build is a new app as far as macOS
 is concerned. After replacing the copy in `/Applications`, turn "Open MyTime at login" off and on
 again, and choose the CSV folder again if Settings asks for it.

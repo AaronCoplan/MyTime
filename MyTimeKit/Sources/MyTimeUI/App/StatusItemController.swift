@@ -8,16 +8,18 @@ struct MenuBarLabel: Equatable {
     /// The latest timer's color, or nil when nothing is running.
     var dotHex: String?
     var accessibilityLabel: String
-    /// Seconds until the title next changes, or nil when it will not change on its own.
+    /// Whole seconds of the timer until the title next changes, or nil when it will not change
+    /// on its own.
     var secondsUntilChange: Int?
 
+    /// The time is hours and minutes ("0:42"), with seconds as well ("0:42:10") when `showsSeconds`.
     static func make(latest: (type: ActivityType, entry: Entry)?, runningCount: Int,
-                     display: AppSettings.MenuBarDisplay, now: Date) -> MenuBarLabel {
+                     display: AppSettings.MenuBarDisplay, showsSeconds: Bool = false, now: Date) -> MenuBarLabel {
         guard let latest else {
             return MenuBarLabel(title: "", dotHex: nil, accessibilityLabel: "MyTime, nothing running", secondsUntilChange: nil)
         }
         let elapsed = max(0, Int(now.timeIntervalSince(latest.entry.start)))
-        let time = DurationFormat.menuBar(elapsed)
+        let time = showsSeconds ? DurationFormat.clock(elapsed) : DurationFormat.menuBar(elapsed)
         let others = runningCount > 1 ? " +\(runningCount - 1)" : ""
         let title: String
         switch display {
@@ -26,8 +28,9 @@ struct MenuBarLabel: Equatable {
         case .iconOnly: title = ""
         }
         let spoken = "MyTime, \(latest.type.name) \(time)" + (runningCount > 1 ? ", \(runningCount) timers running" : "")
+        let untilChange = showsSeconds ? 1 : 60 - elapsed % 60
         return MenuBarLabel(title: title, dotHex: latest.type.colorHex, accessibilityLabel: spoken,
-                            secondsUntilChange: display == .iconOnly ? nil : 60 - elapsed % 60)
+                            secondsUntilChange: display == .iconOnly ? nil : untilChange)
     }
 }
 
@@ -87,8 +90,10 @@ final class StatusItemController: NSObject {
     }
 
     private func refresh() {
-        let label = MenuBarLabel.make(latest: model.latestRunning, runningCount: model.running.count,
-                                      display: settings.menuBarDisplay, now: model.now())
+        let now = model.now()
+        let latest = model.latestRunning
+        let label = MenuBarLabel.make(latest: latest, runningCount: model.running.count, display: settings.menuBarDisplay,
+                                      showsSeconds: settings.menuBarShowsSeconds, now: now)
         if label != shown, let button = item.button {
             shown = label
             button.image = Self.dotImage(hex: label.dotHex)
@@ -100,14 +105,25 @@ final class StatusItemController: NSObject {
         timer?.invalidate()
         timer = nil
         if let seconds = label.secondsUntilChange {
-            // One shot at the next minute boundary of the latest timer, rather than ticking every second.
-            let next = Timer(timeInterval: TimeInterval(seconds) + 0.05, repeats: false) { [weak self] _ in
+            // One shot at the latest timer's next whole minute, or its next whole second when
+            // seconds are shown, rather than a repeating tick.
+            let sinceStart = latest.map { now.timeIntervalSince($0.entry.start) } ?? 0
+            let delay = Self.wait(forSeconds: seconds, sinceStart: sinceStart)
+            let next = Timer(timeInterval: delay + 0.05, repeats: false) { [weak self] _ in
                 Task { @MainActor in self?.refresh() }
             }
-            next.tolerance = 0.5
+            // Loose for a minute, tight for a second, so shown seconds tick evenly.
+            next.tolerance = min(0.5, delay / 10)
             RunLoop.main.add(next, forMode: .common)
             timer = next
         }
+    }
+
+    /// How long until the label changes: `seconds` whole seconds of the timer, less the part of a
+    /// second it is already into. Each tick then lands on the timer's own seconds; waiting whole
+    /// seconds from whenever the last tick was handled would land a little later every time.
+    nonisolated static func wait(forSeconds seconds: Int, sinceStart: TimeInterval) -> TimeInterval {
+        TimeInterval(seconds) - (sinceStart - sinceStart.rounded(.down))
     }
 
     /// A filled dot in the type's color while something runs, a hollow ring otherwise.

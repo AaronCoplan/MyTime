@@ -56,6 +56,8 @@ public final class AppSettings {
     public static let backupKeepChoices = [14, 30, 90]
 
     public var menuBarDisplay: MenuBarDisplay { didSet { defaults.set(menuBarDisplay.rawValue, forKey: Key.menuBarDisplay) } }
+    /// The menu bar's time counts seconds too: "0:42:10" rather than "0:42". Off unless chosen.
+    public var menuBarShowsSeconds: Bool { didSet { defaults.set(menuBarShowsSeconds, forKey: Key.menuBarShowsSeconds) } }
     /// Opens the panel from anywhere. `nil` means no shortcut.
     public var panelHotKey: HotKey? { didSet { store(panelHotKey, Key.panelHotKey) } }
     public var stopAllHotKey: HotKey? { didSet { store(stopAllHotKey, Key.stopAllHotKey) } }
@@ -88,6 +90,7 @@ public final class AppSettings {
     public init(defaults: UserDefaults) {
         self.defaults = defaults
         menuBarDisplay = defaults.string(forKey: Key.menuBarDisplay).flatMap(MenuBarDisplay.init) ?? .nameAndTime
+        menuBarShowsSeconds = defaults.bool(forKey: Key.menuBarShowsSeconds)
         // Absent means "never chosen", which gets the default; cleared is stored as empty data.
         panelHotKey = defaults.object(forKey: Key.panelHotKey) == nil ? .defaultPanel : Self.load(defaults, Key.panelHotKey)
         stopAllHotKey = Self.load(defaults, Key.stopAllHotKey)
@@ -113,6 +116,7 @@ public final class AppSettings {
 
     private enum Key {
         static let menuBarDisplay = "menuBarDisplay"
+        static let menuBarShowsSeconds = "menuBarShowsSeconds"
         static let panelHotKey = "panelHotKey"
         static let stopAllHotKey = "stopAllHotKey"
         static let autoExportEnabled = "autoExportEnabled"

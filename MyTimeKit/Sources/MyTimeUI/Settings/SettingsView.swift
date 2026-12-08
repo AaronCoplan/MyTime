@@ -79,6 +79,13 @@ public struct SettingsView: View {
                     .labelsHidden()
                     .fixedSize()
                 }
+                SettingsRow("Show seconds in the menu bar") {
+                    Toggle("Show seconds in the menu bar", isOn: $settings.menuBarShowsSeconds)
+                        .toggleStyle(.checkbox)
+                        .labelsHidden()
+                        // With only the icon shown there is no time to add seconds to.
+                        .disabled(settings.menuBarDisplay == .iconOnly)
+                }
                 hotKeyRow("Open the panel from anywhere", target: .panel, hotKey: $settings.panelHotKey,
                           other: settings.stopAllHotKey, refused: settings.panelHotKeyRefused)
                 hotKeyRow("Stop all timers", target: .stopAll, hotKey: $settings.stopAllHotKey,
