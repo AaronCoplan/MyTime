@@ -9,7 +9,7 @@ network entitlement, and it uses no third-party code.
 - History, reports, CSV export and import, a one-time import from aTimeLogger, an automatic CSV
   copy, and a daily database backup.
 
-Requires macOS 27 on a Mac with Apple silicon.
+Requires macOS 26 (Tahoe) or later on a Mac with Apple silicon.
 
 ## Install
 
