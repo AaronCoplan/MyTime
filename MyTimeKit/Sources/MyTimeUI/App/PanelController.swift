@@ -92,6 +92,10 @@ final class PanelController: NSObject, NSWindowDelegate {
     /// Opening on that click would turn every click meant to close the panel into one that
     /// closes and reopens it.
     ///
+    /// From macOS 27 the system closes a panel it opened for a click when the item is clicked
+    /// again (see `StatusItemController`), and this never comes into it. What is left is a panel
+    /// the system does not know about, opened by the keyboard shortcut, and all of macOS 26.
+    ///
     /// `byMouse` is false when nothing was pressed, as when VoiceOver activates the item. There is
     /// then no press to blame, and the newest one belongs to something else.
     func toggleFromMenuBarItem(byMouse: Bool) {
@@ -135,6 +139,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         Log.note("panel shown, key \(window.isKeyWindow), frame \(window.frame)")
     }
 
+    /// Called after the panel closes, whatever closed it.
+    var onClose: () -> Void = {}
+
     func close() {
         guard isShown else { return }
         removeMonitors()
@@ -142,6 +149,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         presence.isOnScreen = false
         anchor()?.highlight(false)
         Log.note("panel closed")
+        onClose()
     }
 
     func windowDidResignKey(_ notification: Notification) {

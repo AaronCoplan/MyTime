@@ -108,6 +108,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             settings: { AnyView(SettingsView().appEnvironment(model: model, settings: settings, navigation: navigation, actions: actions)) })
 
         statusItem.onClick = { [weak panel] byMouse in panel?.toggleFromMenuBarItem(byMouse: byMouse) }
+        statusItem.onExpand = { [weak panel] in
+            guard let panel else { return false }
+            // The same rule as any click: this one may be closing a panel the keyboard shortcut opened.
+            panel.toggleFromMenuBarItem(byMouse: true)
+            return panel.isShown
+        }
+        statusItem.onCollapse = { [weak panel] in panel?.close() }
+        panel.onClose = { [weak statusItem] in statusItem?.panelDidClose() }
         statusItem.makeMenu = { [weak self] in self?.contextMenu() }
 
         actions.openMainWindow = { [weak panel, weak windows] section in
