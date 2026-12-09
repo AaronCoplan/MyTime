@@ -84,44 +84,44 @@ final class PanelController: NSObject, NSWindowDelegate {
         if isShown { close() } else { show() }
     }
 
-    /// For a click on the menu bar item: the same, unless that click's own press has just closed
-    /// the panel.
+    /// For the menu bar item: the same, unless this is a mouse click whose own press has just
+    /// closed the panel.
     ///
     /// macOS keeps the menu bar item in a process of its own. A press on it is therefore a click
     /// outside the panel first, which closes it, and only a moment later a click on the item.
     /// Opening on that click would turn every click meant to close the panel into one that
     /// closes and reopens it.
-    func toggleFromMenuBarItem() {
+    ///
+    /// `byMouse` is false when nothing was pressed, as when VoiceOver activates the item. There is
+    /// then no press to blame, and the newest one belongs to something else.
+    func toggleFromMenuBarItem(byMouse: Bool) {
         if isShown {
             close()
             return
         }
-        let now = ProcessInfo.processInfo.systemUptime
-        // The newest press anywhere is this click's own: nothing else can be pressed between a
-        // press on the item and the click it sends.
-        let sincePress = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)
-        if Self.pressClosedPanel(dismissedAt: dismissedAt, pressBeganAt: now - sincePress, now: now) {
-            Log.note("menu bar item click left the panel closed: its own press closed it")
-            return
+        if byMouse {
+            // The newest press anywhere is the one behind this click: nothing else can be pressed
+            // between a press on the item and the click it sends.
+            let now = ProcessInfo.processInfo.systemUptime
+            let sincePress = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)
+            if Self.pressClosedPanel(dismissedAt: dismissedAt, pressBeganAt: now - sincePress) {
+                Log.note("menu bar item click left the panel closed: its own press closed it")
+                return
+            }
         }
         show()
     }
 
-    /// True when the press that began at `pressBeganAt` is what dismissed the panel, or was down
-    /// while it was dismissed, so the click that press sends must not open the panel again.
-    /// All three times are system uptimes.
-    ///
-    /// How long the button is held makes no difference, up to `longestPress`. That limit is for
-    /// a click that comes from no press at all, such as VoiceOver pressing the item: it must not
-    /// be tied to whatever the mouse last did.
-    nonisolated static func pressClosedPanel(dismissedAt: TimeInterval, pressBeganAt: TimeInterval, now: TimeInterval) -> Bool {
-        dismissedAt >= pressBeganAt - pressSlack && now - pressBeganAt <= longestPress
+    /// True when the panel was dismissed no earlier than the press behind a click began, in
+    /// system uptime. The click is the end of that press, so the dismissal came during it and
+    /// the click must not open the panel again. How long the button was held makes no difference.
+    nonisolated static func pressClosedPanel(dismissedAt: TimeInterval, pressBeganAt: TimeInterval) -> Bool {
+        dismissedAt >= pressBeganAt - pressSlack
     }
 
     /// The dismissal is noted after the press that caused it, never before; this only absorbs
     /// rounding between the two clocks read. Two presses cannot be this close together.
     private nonisolated static let pressSlack: TimeInterval = 0.02
-    private nonisolated static let longestPress: TimeInterval = 5
 
     func show() {
         guard !isShown else { return }

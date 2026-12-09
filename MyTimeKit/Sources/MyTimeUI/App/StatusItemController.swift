@@ -35,7 +35,8 @@ struct MenuBarLabel: Equatable {
 @MainActor
 final class StatusItemController: NSObject {
     let item: NSStatusItem
-    var onClick: () -> Void = {}
+    /// `byMouse` is false when the item was activated without a click, as VoiceOver does.
+    var onClick: (_ byMouse: Bool) -> Void = { _ in }
     var makeMenu: () -> NSMenu? = { nil }
 
     private let model: AppModel
@@ -135,11 +136,20 @@ final class StatusItemController: NSObject {
         return image
     }
 
+    /// True when the item's action is running because of a mouse click that has only just
+    /// happened. An activation without a click brings no event of its own, so the current event
+    /// is then missing or left over from earlier; `eventAge` is how long ago it happened.
+    nonisolated static func isMouseClick(eventType: NSEvent.EventType?, eventAge: TimeInterval?) -> Bool {
+        guard eventType == .leftMouseUp, let eventAge else { return false }
+        return eventAge <= 1
+    }
+
     @objc private func clicked() {
         let event = NSApp.currentEvent
         let wantsMenu = event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true
         guard wantsMenu, let menu = makeMenu() else {
-            onClick()
+            let age = event.map { ProcessInfo.processInfo.systemUptime - $0.timestamp }
+            onClick(Self.isMouseClick(eventType: event?.type, eventAge: age))
             return
         }
         // Attaching the menu only for this click keeps the left click free for the panel.
