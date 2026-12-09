@@ -124,6 +124,58 @@ import Testing
     }
 }
 
+/// A click on the menu bar item arrives after its own press has already counted as a click
+/// outside the panel. These cover telling that press from an earlier one, and a click from an
+/// activation with no click behind it.
+@Suite struct MenuBarItemClickTests {
+    private func closedByThisPress(dismissedAt: TimeInterval, pressBeganAt: TimeInterval) -> Bool {
+        PanelController.pressClosedPanel(dismissedAt: dismissedAt, pressBeganAt: pressBeganAt)
+    }
+
+    @Test func aPressThatJustClosedThePanelDoesNotReopenIt() {
+        // Pressed at 100 and seen as an outside click a few milliseconds later.
+        #expect(closedByThisPress(dismissedAt: 100.004, pressBeganAt: 100))
+    }
+
+    @Test func aPanelDismissedLaterInThePressStaysClosed() {
+        // The click ends the press, so a dismissal after the press began came during it.
+        #expect(closedByThisPress(dismissedAt: 100.6, pressBeganAt: 100))
+        #expect(closedByThisPress(dismissedAt: 108, pressBeganAt: 100))
+    }
+
+    @Test func aPanelClosedBeforeThePressOpensAgain() {
+        // Closed by a click elsewhere at 99; the press on the item began at 100.
+        #expect(!closedByThisPress(dismissedAt: 99.004, pressBeganAt: 100))
+        // Even a moment earlier.
+        #expect(!closedByThisPress(dismissedAt: 99.9, pressBeganAt: 100))
+    }
+
+    @Test func aPanelThatWasNeverDismissedOpens() {
+        #expect(!closedByThisPress(dismissedAt: 0, pressBeganAt: 100))
+    }
+
+    @Test func clockRoundingDoesNotHideThePress() {
+        // The two clocks can disagree by a hair about which came first.
+        #expect(closedByThisPress(dismissedAt: 99.999, pressBeganAt: 100))
+    }
+
+    @Test func aMouseUpThatJustHappenedIsAClick() {
+        #expect(StatusItemController.isMouseClick(eventType: .leftMouseUp, eventAge: 0.002))
+        // The app was busy for a moment before it got to the click.
+        #expect(StatusItemController.isMouseClick(eventType: .leftMouseUp, eventAge: 0.4))
+    }
+
+    @Test func anActivationWithoutAClickIsNotOne() {
+        // VoiceOver: no event at all.
+        #expect(!StatusItemController.isMouseClick(eventType: nil, eventAge: nil))
+        // VoiceOver, with the mouse-up of a click made a while ago still the current event.
+        #expect(!StatusItemController.isMouseClick(eventType: .leftMouseUp, eventAge: 3))
+        // Some other event is current.
+        #expect(!StatusItemController.isMouseClick(eventType: .keyDown, eventAge: 0.002))
+        #expect(!StatusItemController.isMouseClick(eventType: .leftMouseDown, eventAge: 0.002))
+    }
+}
+
 @Suite struct AppEnvironmentTests {
     @Test func profileNamesKeepOnlySafeCharacters() {
         #expect(AppEnvironment.profileName(from: "dev") == "dev")

@@ -32,10 +32,22 @@ struct MenuBarLabel: Equatable {
 }
 
 /// Owns the menu bar item and keeps its label in step with the model.
+///
+/// From macOS 27 the system says when a click on the item asks for the panel, and knows the
+/// panel is open until told otherwise: see the expanded interface delegate at the end. On
+/// macOS 26 that does not exist and the item's action handles every click.
 @MainActor
-final class StatusItemController: NSObject {
+final class StatusItemController: NSObject, NSMenuDelegate {
     let item: NSStatusItem
-    var onClick: () -> Void = {}
+    /// The item was activated and the system is leaving the panel to the app: any activation on
+    /// macOS 26, and from macOS 27 one with no click behind it, as VoiceOver makes. `byMouse`
+    /// is false for the latter.
+    var onClick: (_ byMouse: Bool) -> Void = { _ in }
+    /// macOS 27: a click on the item asks for the panel. Returns whether the panel is showing
+    /// afterwards; it is not when that click closed a panel the system did not know was open.
+    var onExpand: () -> Bool = { false }
+    /// macOS 27: the system has ended what `onExpand` began.
+    var onCollapse: () -> Void = {}
     var makeMenu: () -> NSMenu? = { nil }
 
     private let model: AppModel
@@ -43,6 +55,11 @@ final class StatusItemController: NSObject {
     private var timer: Timer?
     private var shown: MenuBarLabel?
     private var systemObservers: [any NSObjectProtocol] = []
+    /// True while the right-click menu is up. The system opens a session around it too.
+    private var presentingMenu = false
+    private var menuOpened = false
+    /// True inside `statusItem(_:didBegin:)`, where the session is not ended directly.
+    private var beginningSession = false
 
     init(model: AppModel, settings: AppSettings) {
         self.model = model
@@ -56,8 +73,24 @@ final class StatusItemController: NSObject {
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
             button.imagePosition = .imageLeading
         }
+        if #available(macOS 27.0, *) {
+            item.expandedInterfaceDelegate = self
+        }
         track()
         observeClock()
+    }
+
+    /// True when the system tells the app when to show and hide the panel for a click.
+    private var systemHandlesClicks: Bool {
+        if #available(macOS 27.0, *) { return item.expandedInterfaceDelegate != nil }
+        return false
+    }
+
+    /// The panel has closed. If the system thinks the item is still expanded, this tells it
+    /// otherwise, so the next click opens the panel instead of ending a session that is over.
+    func panelDidClose() {
+        guard !beginningSession else { return }
+        if #available(macOS 27.0, *) { item.expandedInterfaceSession?.cancel() }
     }
 
     /// The minute timer does not count time asleep, and nothing in the model changes on wake or
@@ -135,16 +168,80 @@ final class StatusItemController: NSObject {
         return image
     }
 
+    /// True when the item's action is running because of a mouse click that has only just
+    /// happened. An activation without a click brings no event of its own, so the current event
+    /// is then missing or left over from earlier; `eventAge` is how long ago it happened.
+    nonisolated static func isMouseClick(eventType: NSEvent.EventType?, eventAge: TimeInterval?) -> Bool {
+        guard eventType == .leftMouseUp, let eventAge else { return false }
+        return eventAge <= 1
+    }
+
     @objc private func clicked() {
         let event = NSApp.currentEvent
         let wantsMenu = event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true
-        guard wantsMenu, let menu = makeMenu() else {
-            onClick()
+        if wantsMenu, let menu = makeMenu() {
+            present(menu)
             return
         }
+        let age = event.map { ProcessInfo.processInfo.systemUptime - $0.timestamp }
+        let byMouse = Self.isMouseClick(eventType: event?.type, eventAge: age)
+        if byMouse && systemHandlesClicks {
+            // The system reports clicks through the delegate and does not send them here as
+            // well. If it ever did, handling both would open the panel and close it again.
+            Log.note("menu bar item action for a click left to the system")
+            return
+        }
+        onClick(byMouse)
+    }
+
+    private func present(_ menu: NSMenu) {
+        Log.note("menu bar item menu shown")
+        presentingMenu = true
+        menuOpened = false
+        menu.delegate = self
         // Attaching the menu only for this click keeps the left click free for the panel.
         item.menu = menu
         item.button?.performClick(nil)
         item.menu = nil
+        // A menu that never came up will never close either, and the item must not wait for it.
+        if !menuOpened { presentingMenu = false }
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        menuOpened = true
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        Log.note("menu bar item menu closed")
+        presentingMenu = false
+        // Whatever session the system opened around the menu ends with it.
+        panelDidClose()
+    }
+}
+
+@available(macOS 27.0, *)
+extension StatusItemController: @MainActor NSStatusItemExpandedInterfaceDelegate {
+    /// The item was clicked. The system highlights it from here until the session ends, and
+    /// while it lasts a click on the item does not begin another: the panel closes on that click
+    /// as on any click outside it, and closing ends the session. A right-click or Control-click
+    /// comes to the item's action instead, and the session around its menu is not the panel's.
+    func statusItem(_ statusItem: NSStatusItem, didBegin session: NSStatusItemExpandedInterfaceSession) {
+        Log.note("menu bar item session began\(presentingMenu ? " for the menu" : "")")
+        guard !presentingMenu else { return }
+        beginningSession = true
+        let showing = onExpand()
+        beginningSession = false
+        if !showing {
+            // This click closed a panel the system did not know was open, so there is nothing
+            // to show. Ended once this call has returned, like any other session.
+            Log.note("menu bar item session not needed: the panel stays closed")
+            DispatchQueue.main.async { session.cancel() }
+        }
+    }
+
+    func statusItemDidEndExpandedInterfaceSession(_ statusItem: NSStatusItem, animated: Bool) {
+        Log.note("menu bar item session ended")
+        guard !presentingMenu else { return }
+        onCollapse()
     }
 }

@@ -107,7 +107,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             main: { AnyView(MainWindowView().appEnvironment(model: model, settings: settings, navigation: navigation, actions: actions)) },
             settings: { AnyView(SettingsView().appEnvironment(model: model, settings: settings, navigation: navigation, actions: actions)) })
 
-        statusItem.onClick = { [weak panel] in panel?.toggle() }
+        statusItem.onClick = { [weak panel] byMouse in panel?.toggleFromMenuBarItem(byMouse: byMouse) }
+        statusItem.onExpand = { [weak panel] in panel?.openForSystem() ?? false }
+        statusItem.onCollapse = { [weak panel] in panel?.close() }
+        panel.onClose = { [weak statusItem] in statusItem?.panelDidClose() }
         statusItem.makeMenu = { [weak self] in self?.contextMenu() }
 
         actions.openMainWindow = { [weak panel, weak windows] section in
