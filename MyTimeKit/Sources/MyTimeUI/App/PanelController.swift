@@ -27,7 +27,7 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var keyMonitor: Any?
     private var outsideClickMonitor: Any?
     private var sizeObservation: NSKeyValueObservation?
-    /// When the panel last closed because focus went elsewhere, in system uptime.
+    /// When the panel last closed because the user turned to something else, in system uptime.
     private var dismissedAt: TimeInterval = 0
 
     private static let cornerRadius: CGFloat = 12
@@ -79,15 +79,49 @@ final class PanelController: NSObject, NSWindowDelegate {
 
     var isShown: Bool { window.isVisible }
 
+    /// For the keyboard shortcut: closes the panel when it is open and opens it otherwise.
     func toggle() {
+        if isShown { close() } else { show() }
+    }
+
+    /// For a click on the menu bar item: the same, unless that click's own press has just closed
+    /// the panel.
+    ///
+    /// macOS keeps the menu bar item in a process of its own. A press on it is therefore a click
+    /// outside the panel first, which closes it, and only a moment later a click on the item.
+    /// Opening on that click would turn every click meant to close the panel into one that
+    /// closes and reopens it.
+    func toggleFromMenuBarItem() {
         if isShown {
             close()
-        } else if ProcessInfo.processInfo.systemUptime - dismissedAt > 0.3 {
-            // Pressing the menu bar item while the panel is open first takes focus away, which
-            // closes it; without this check the same click would then open it again.
-            show()
+            return
         }
+        let now = ProcessInfo.processInfo.systemUptime
+        // The newest press anywhere is this click's own: nothing else can be pressed between a
+        // press on the item and the click it sends.
+        let sincePress = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)
+        if Self.pressClosedPanel(dismissedAt: dismissedAt, pressBeganAt: now - sincePress, now: now) {
+            Log.note("menu bar item click left the panel closed: its own press closed it")
+            return
+        }
+        show()
     }
+
+    /// True when the press that began at `pressBeganAt` is what dismissed the panel, or was down
+    /// while it was dismissed, so the click that press sends must not open the panel again.
+    /// All three times are system uptimes.
+    ///
+    /// How long the button is held makes no difference, up to `longestPress`. That limit is for
+    /// a click that comes from no press at all, such as VoiceOver pressing the item: it must not
+    /// be tied to whatever the mouse last did.
+    nonisolated static func pressClosedPanel(dismissedAt: TimeInterval, pressBeganAt: TimeInterval, now: TimeInterval) -> Bool {
+        dismissedAt >= pressBeganAt - pressSlack && now - pressBeganAt <= longestPress
+    }
+
+    /// The dismissal is noted after the press that caused it, never before; this only absorbs
+    /// rounding between the two clocks read. Two presses cannot be this close together.
+    private nonisolated static let pressSlack: TimeInterval = 0.02
+    private nonisolated static let longestPress: TimeInterval = 5
 
     func show() {
         guard !isShown else { return }
@@ -111,8 +145,15 @@ final class PanelController: NSObject, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
+        dismiss(because: "it lost key status")
+    }
+
+    /// Closes the panel because the user turned to something else, and notes when, so that a
+    /// click on the menu bar item can tell whether its own press did this.
+    private func dismiss(because reason: String) {
         guard isShown else { return }
         dismissedAt = ProcessInfo.processInfo.systemUptime
+        Log.note("panel dismissed: \(reason)")
         close()
     }
 
@@ -169,8 +210,9 @@ final class PanelController: NSObject, NSWindowDelegate {
         if outsideClickMonitor == nil {
             // A click in another app usually takes key status away, which already closes the
             // panel; this covers the places where it does not, such as the desktop or the menu bar.
+            // The menu bar includes MyTime's own item: see `toggleFromMenuBarItem`.
             outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-                Task { @MainActor in self?.close() }
+                Task { @MainActor in self?.dismiss(because: "a click outside it") }
             }
         }
     }

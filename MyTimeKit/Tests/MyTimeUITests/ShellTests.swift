@@ -124,6 +124,51 @@ import Testing
     }
 }
 
+/// A click on the menu bar item arrives after its own press has already counted as a click
+/// outside the panel. These cover telling that press from any other.
+@Suite struct MenuBarItemClickTests {
+    private func closedByThisPress(dismissedAt: TimeInterval, pressBeganAt: TimeInterval, now: TimeInterval) -> Bool {
+        PanelController.pressClosedPanel(dismissedAt: dismissedAt, pressBeganAt: pressBeganAt, now: now)
+    }
+
+    @Test func aPressThatJustClosedThePanelDoesNotReopenIt() {
+        // Pressed at 100, seen as an outside click a few milliseconds later, delivered as a click at 100.05.
+        #expect(closedByThisPress(dismissedAt: 100.004, pressBeganAt: 100, now: 100.05))
+    }
+
+    @Test func howLongTheButtonIsHeldMakesNoDifference() {
+        #expect(closedByThisPress(dismissedAt: 100.004, pressBeganAt: 100, now: 100.9))
+        #expect(closedByThisPress(dismissedAt: 100.004, pressBeganAt: 100, now: 103))
+    }
+
+    @Test func aPanelClosedWhileTheButtonWasDownStaysClosed() {
+        #expect(closedByThisPress(dismissedAt: 100.6, pressBeganAt: 100, now: 100.8))
+    }
+
+    @Test func aPanelClosedByAnEarlierClickOpensAgain() {
+        // Closed by a click elsewhere at 99; the press on the item began at 100.
+        #expect(!closedByThisPress(dismissedAt: 99.004, pressBeganAt: 100, now: 100.05))
+        // Even a moment earlier.
+        #expect(!closedByThisPress(dismissedAt: 99.9, pressBeganAt: 100, now: 100.05))
+    }
+
+    @Test func aPanelThatWasNeverDismissedOpens() {
+        #expect(!closedByThisPress(dismissedAt: 0, pressBeganAt: 100, now: 100.05))
+    }
+
+    @Test func clockRoundingDoesNotHideThePress() {
+        // The two clocks can disagree by a hair about which came first.
+        #expect(closedByThisPress(dismissedAt: 99.999, pressBeganAt: 100, now: 100.05))
+    }
+
+    @Test func aClickWithNoPressBehindItIsNotTiedToAnOldOne() {
+        // VoiceOver presses the item a minute after a click elsewhere closed the panel.
+        #expect(!closedByThisPress(dismissedAt: 100.004, pressBeganAt: 100, now: 160))
+        // The panel closed when another app came forward by keyboard, long after the last press.
+        #expect(!closedByThisPress(dismissedAt: 150, pressBeganAt: 100, now: 160))
+    }
+}
+
 @Suite struct AppEnvironmentTests {
     @Test func profileNamesKeepOnlySafeCharacters() {
         #expect(AppEnvironment.profileName(from: "dev") == "dev")
