@@ -27,8 +27,12 @@ final class PanelController: NSObject, NSWindowDelegate {
     private var keyMonitor: Any?
     private var outsideClickMonitor: Any?
     private var sizeObservation: NSKeyValueObservation?
-    /// When the panel last closed because the user turned to something else, in system uptime.
+    /// When a panel the system did not know about last closed because the user turned to
+    /// something else, in system uptime. See `toggleFromMenuBarItem`.
     private var dismissedAt: TimeInterval = 0
+    /// True while the panel is showing because the system asked for it (macOS 27). The system
+    /// then knows it is open and does not report the click that closes it as a new one.
+    private var openedForSystem = false
 
     private static let cornerRadius: CGFloat = 12
     /// Space between the menu bar and the top of the panel.
@@ -84,36 +88,53 @@ final class PanelController: NSObject, NSWindowDelegate {
         if isShown { close() } else { show() }
     }
 
-    /// For the menu bar item: the same, unless this is a mouse click whose own press has just
-    /// closed the panel.
+    /// For the menu bar item's action: the same, unless this is a mouse click whose own press
+    /// has just closed the panel.
     ///
-    /// macOS keeps the menu bar item in a process of its own. A press on it is therefore a click
-    /// outside the panel first, which closes it, and only a moment later a click on the item.
-    /// Opening on that click would turn every click meant to close the panel into one that
-    /// closes and reopens it.
-    ///
-    /// From macOS 27 the system closes a panel it opened for a click when the item is clicked
-    /// again (see `StatusItemController`), and this never comes into it. What is left is a panel
-    /// the system does not know about, opened by the keyboard shortcut, and all of macOS 26.
+    /// On macOS 27 the menu bar item is drawn by a system process. A press on it is therefore a
+    /// click outside the panel first, which closes it, and only a moment later a click on the
+    /// item. Opening on that click would turn every click meant to close the panel into one
+    /// that closes and reopens it. (macOS 26 has not been looked at; if the item is the app's
+    /// own there, the press is not an outside click and the panel is simply still open here.)
     ///
     /// `byMouse` is false when nothing was pressed, as when VoiceOver activates the item. There is
     /// then no press to blame, and the newest one belongs to something else.
     func toggleFromMenuBarItem(byMouse: Bool) {
         if isShown {
             close()
-            return
+        } else if !(byMouse && closedByNewestPress()) {
+            show()
         }
-        if byMouse {
-            // The newest press anywhere is the one behind this click: nothing else can be pressed
-            // between a press on the item and the click it sends.
-            let now = ProcessInfo.processInfo.systemUptime
-            let sincePress = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)
-            if Self.pressClosedPanel(dismissedAt: dismissedAt, pressBeganAt: now - sincePress) {
-                Log.note("menu bar item click left the panel closed: its own press closed it")
-                return
-            }
+    }
+
+    /// macOS 27: the system reports a click on the item and from here on knows the panel is
+    /// open. Returns whether it is.
+    ///
+    /// It is not when the click was closing a panel the system did not know about, one opened by
+    /// the keyboard shortcut or by VoiceOver. A panel opened here never needs that check: while
+    /// the system knows it is open, a click on the item is not reported as a new one.
+    func openForSystem() -> Bool {
+        if isShown {
+            close()
+            return false
         }
+        if closedByNewestPress() { return false }
         show()
+        openedForSystem = true
+        return true
+    }
+
+    /// True, once, when the newest press anywhere is what dismissed the panel. For a click on the
+    /// item that press is its own: nothing else can be pressed between the two.
+    private func closedByNewestPress() -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        let sincePress = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)
+        guard Self.pressClosedPanel(dismissedAt: dismissedAt, pressBeganAt: now - sincePress) else { return false }
+        // One press closes the panel once. Should something reach here with no press of its own,
+        // it is held up this one time and not again.
+        dismissedAt = 0
+        Log.note("menu bar item click left the panel closed: its own press closed it")
+        return true
     }
 
     /// True when the panel was dismissed no earlier than the press behind a click began, in
@@ -149,6 +170,7 @@ final class PanelController: NSObject, NSWindowDelegate {
         presence.isOnScreen = false
         anchor()?.highlight(false)
         Log.note("panel closed")
+        openedForSystem = false
         onClose()
     }
 
@@ -156,11 +178,12 @@ final class PanelController: NSObject, NSWindowDelegate {
         dismiss(because: "it lost key status")
     }
 
-    /// Closes the panel because the user turned to something else, and notes when, so that a
-    /// click on the menu bar item can tell whether its own press did this.
+    /// Closes the panel because the user turned to something else. Unless the system knew the
+    /// panel was open, this notes when, so that a click on the menu bar item can tell whether
+    /// its own press did it.
     private func dismiss(because reason: String) {
         guard isShown else { return }
-        dismissedAt = ProcessInfo.processInfo.systemUptime
+        if !openedForSystem { dismissedAt = ProcessInfo.processInfo.systemUptime }
         Log.note("panel dismissed: \(reason)")
         close()
     }
